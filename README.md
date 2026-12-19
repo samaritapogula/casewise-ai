@@ -69,7 +69,7 @@ CaseWise AI uses a **hybrid architecture**:
 
 - **React + Vite:** conversation interface, case review, document workflow and in-browser state.
 - **Python + FastAPI:** structured case processing, safety rules, legal-information routing and document APIs.
-- **Google Gemini (optional):** natural-language assistance for intake, follow-up wording and case understanding.
+- **Google Gemini (optional, `gemini-3.5-flash-lite`):** natural-language assistance for intake, follow-up wording and case understanding. If Gemini is unavailable or returns an error, the app falls back to its offline rules, and the error is written to the server log.
 - **Rule-based case logic:** case-specific questions, validation, evidence tracking, action-plan construction and document requirements. The logic uses category/subtype configuration rather than fixed example stories.
 - **ReportLab:** downloadable PDF case records, action plans and reviewed document drafts.
 - **Browser SpeechRecognition API:** English voice dictation with manual transcript review.
@@ -146,8 +146,25 @@ To deploy a new instance:
 
 1. In [Render](https://dashboard.render.com/), create a **Blueprint** from this GitHub repository's `main` branch.
 2. Review the `render.yaml` service settings and deploy.
-3. If you want Gemini assistance, configure `GEMINI_API_KEY` in **Render → Environment**, not in GitHub or client-side code.
-4. Confirm the health endpoint responds, then test chat, case-file review, exports and document generation.
+3. If you want Gemini assistance, configure `GEMINI_API_KEY` in **Render → Environment**, not in GitHub or client-side code. Use a key from a Google AI Studio project **without billing** so it can never be charged.
+4. Confirm the health endpoint responds (`"llm_configured": true` when the key is set), then test chat, case-file review, exports and document generation.
+
+**Auto-deploy:** `render.yaml` sets `autoDeployTrigger: checksPass`, so Render deploys a push to `main` only after the GitHub Actions checks (backend tests, frontend build, Docker smoke test) pass. A redeploy can also be started from **Render → Manual Deploy → Deploy latest commit**.
+
+### Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | not set | Enables Gemini assistance; without it the app runs on offline rules only. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model name. Older models such as `gemini-2.5-flash` are no longer available to new keys. |
+| `CASEWISE_RATE_LIMIT_PER_MIN` | `20` | API requests allowed per visitor per minute. |
+| `CASEWISE_GEMINI_DAILY_CAP` | `200` | Maximum Gemini calls per day across all visitors. |
+| `CASEWISE_ALLOWED_ORIGINS` | local Vite URLs | Extra origins allowed by CORS (local development). |
+
+### Troubleshooting
+
+- **Answers never say "Gemini-assisted":** check `/api/health` for `"llm_configured": true`, then search Render logs for `Gemini HTTP`. A `404` means the model name is retired (update `GEMINI_MODEL`); a `400` means the request format isn't supported by that model; a `429` means the free quota is used up for now.
+- **"Too many requests" message:** the per-visitor limit was reached; wait a minute.
 
 The free hosting plan can sleep when idle. Production deployment requires additional operational, privacy and security review before handling real legal matters.
 

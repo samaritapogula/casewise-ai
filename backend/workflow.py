@@ -10,9 +10,12 @@ import os
 import re
 import urllib.error
 import urllib.parse
+import logging
 import urllib.request
 
 from .llm import take_gemini_budget
+
+log = logging.getLogger("casewise.gemini")
 
 CATEGORIES = {"property", "consumer", "employment", "contract", "other"}
 
@@ -28,7 +31,9 @@ def _gemini_json(instruction: str, payload: dict, max_tokens: int = 800) -> dict
             "system_instruction": {"parts": [{"text": instruction}]},
             "contents": [{"role": "user", "parts": [{"text": json.dumps(payload, ensure_ascii=False)}]}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_tokens,
-                                 "responseMimeType": "application/json"},
+                                 "responseMimeType": "application/json",
+                                 # 2.5 models "think" by default and that spends the output budget; extraction doesn't need it.
+                                 "thinkingConfig": {"thinkingBudget": 0}},
         }).encode("utf-8"),
         headers={"Content-Type": "application/json", "x-goog-api-key": key},
         method="POST",
@@ -40,8 +45,11 @@ def _gemini_json(instruction: str, payload: dict, max_tokens: int = 800) -> dict
         text = "".join(p.get("text", "") for p in parts)
         result = json.loads(text)
         return result if isinstance(result, dict) else None
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError, TypeError, IndexError, OSError):
-        return None
+    except urllib.error.HTTPError as exc:
+        log.warning("Gemini HTTP %s: %s", exc.code, exc.read(300).decode("utf-8", "replace"))
+    except (urllib.error.URLError, TimeoutError, ValueError, KeyError, TypeError, IndexError, OSError) as exc:
+        log.warning("Gemini call failed: %s: %s", type(exc).__name__, str(exc)[:200])
+    return None
 
 
 def extract_case(messages: list[dict]) -> dict | None:

@@ -66,7 +66,7 @@ def conversational_followup(analysis: dict, messages: list[dict]) -> str | None:
             "offline_suggested_question": analysis["assistant_message"],
             "response_language": "English",
         }, ensure_ascii=False)}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 260},
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 260, "thinkingConfig": {"thinkingBudget": 0}},
     }
     model = urllib.parse.quote(MODEL_NAME, safe="-")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"

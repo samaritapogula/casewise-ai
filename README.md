@@ -149,7 +149,7 @@ To deploy a new instance:
 3. If you want Gemini assistance, configure `GEMINI_API_KEY` in **Render → Environment**, not in GitHub or client-side code. Use a key from a Google AI Studio project **without billing** so it can never be charged.
 4. Confirm the health endpoint responds (`"llm_configured": true` when the key is set), then test chat, case-file review, exports and document generation.
 
-**Auto-deploy:** `render.yaml` sets `autoDeployTrigger: checksPass`, so Render deploys a push to `main` only after the GitHub Actions checks (backend tests, frontend build, Docker smoke test) pass. A redeploy can also be started from **Render → Manual Deploy → Deploy latest commit**.
+**Auto-deploy:** `render.yaml` sets `autoDeployTrigger: commit`, so every push to `main` deploys automatically. GitHub Actions still runs the backend tests, frontend build and Docker smoke test on each push; check they are green before merging. (`checksPass` would gate deploys on those checks, but Render must be able to read GitHub check results for it to fire.) A redeploy can also be started from **Render → Manual Deploy → Deploy latest commit**.
 
 ### Environment variables
 

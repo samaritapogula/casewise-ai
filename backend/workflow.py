@@ -31,9 +31,7 @@ def _gemini_json(instruction: str, payload: dict, max_tokens: int = 800) -> dict
             "system_instruction": {"parts": [{"text": instruction}]},
             "contents": [{"role": "user", "parts": [{"text": json.dumps(payload, ensure_ascii=False)}]}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_tokens,
-                                 "responseMimeType": "application/json",
-                                 # 2.5 models "think" by default and that spends the output budget; extraction doesn't need it.
-                                 "thinkingConfig": {"thinkingBudget": 0}},
+                                 "responseMimeType": "application/json"},
         }).encode("utf-8"),
         headers={"Content-Type": "application/json", "x-goog-api-key": key},
         method="POST",

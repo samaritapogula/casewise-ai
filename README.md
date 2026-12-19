@@ -193,15 +193,15 @@ The repository also includes a GitHub Actions deployment smoke test that builds 
 
 The offline intake engine (the part that always runs, with or without Gemini) is scored against **40 hand-labelled fictional cases** in [`evaluation/cases.json`](evaluation/cases.json). Labels were written before running the engine, and the engine was not tuned to them. Full results and every miss: [`evaluation/results.md`](evaluation/results.md).
 
-| Check | Result |
-| --- | --- |
-| Amount extracted exactly | 19/19 (100%), 0 invented |
-| Location found | 10/10 (100%) |
-| Evidence mentions detected | 12/13 (92%), 2 false positives |
-| Urgent/criminal cases routed to a lawyer | 5/5 (100%), 0 false alerts on 35 ordinary cases |
-| Dispute category (5 classes) | 23/40 (58%) |
+| Check | Offline rules only | With Gemini (live) |
+| --- | --- | --- |
+| Dispute category (5 classes) | 23/40 (58%) | **32/40 (80%)** |
+| Amount extracted exactly | 19/19 (100%), 0 invented | 19/19 (100%), 0 invented |
+| Location found | 10/10 (100%) | 10/10 (100%) |
+| Urgent/criminal cases routed to a lawyer | 5/5 (100%) | 5/5 (100%) |
+| Lawyer alerts on ordinary cases | 0/35 | 2/35 |
 
-Safety routing and fact extraction are reliable; **keyword-based category detection is the weak point** (it misses phrasings like "flight refund" or "gratuity"). Gemini-assisted classification is not part of this score.
+Fact extraction and safety routing are reliable in both modes. Gemini lifts category accuracy from 58% to 80%; the offline keyword fallback is the weak point when Gemini is unavailable. Gemini results (`evaluation/results_gemini.md`) come from the live site with `gemini-3.5-flash-lite` and can vary between model versions.
 
 ```bash
 python -m evaluation.evaluate

@@ -11,6 +11,6 @@ services:
     autoDeployTrigger: checksPass
     envVars:
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.5-flash-lite
 # Optional: Set GEMINI_API_KEY privately in the Render service Environment.
 # Never put secrets here or in VITE_* variables.

@@ -24,7 +24,7 @@ def _gemini_json(instruction: str, payload: dict, max_tokens: int = 800) -> dict
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key or not take_gemini_budget():
         return None
-    model = urllib.parse.quote(os.getenv("GEMINI_MODEL", "gemini-2.5-flash"), safe="-")
+    model = urllib.parse.quote(os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"), safe="-")
     request = urllib.request.Request(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         data=json.dumps({

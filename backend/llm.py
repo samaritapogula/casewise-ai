@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 # Load the developer-owned local secret file; never commit it to GitHub.
 load_dotenv(dotenv_path=Path(__file__).resolve().parents[1] / ".env", override=False)
 
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_DAILY_CAP = int(os.getenv("CASEWISE_GEMINI_DAILY_CAP", "200"))
 _budget = {"day": "", "used": 0}
 _budget_lock = threading.Lock()

@@ -110,7 +110,7 @@ The setup script creates a private `.env` file. Leaving `GEMINI_API_KEY` empty e
 
 ```dotenv
 GEMINI_API_KEY=your_private_key_here
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 Restart the app after changing the key. Never commit `.env` or expose the key in frontend variables.

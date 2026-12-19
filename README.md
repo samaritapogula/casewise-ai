@@ -208,17 +208,39 @@ The repository also includes a GitHub Actions deployment smoke test that builds 
 
 ## Evaluation
 
-The offline intake engine (the part that always runs, with or without Gemini) is scored against **40 hand-labelled fictional cases** in [`evaluation/cases.json`](evaluation/cases.json). Labels were written before running the engine, and the engine was not tuned to them. Full results and every miss: [`evaluation/results.md`](evaluation/results.md).
+### Design: deterministic where it matters, AI where it helps
 
-| Check | Offline rules only | With Gemini (live) |
+CaseWise AI is a **hybrid system**. Safety-critical steps (detecting urgent or criminal matters, extracting amounts and locations) run on transparent, deterministic rules that behave the same way every time. Gemini is layered on top for the part where language understanding adds the most value: working out what kind of dispute the user is describing. If Gemini is unavailable, rate-limited or returns an error, the app **falls back to its built-in rules** so users always get a response.
+
+### Results
+
+Both modes were measured on the same **40 hand-labelled fictional cases** ([`evaluation/cases.json`](evaluation/cases.json)), covering all four supported dispute types plus out-of-scope, urgent and criminal scenarios. Labels were written before running the system, and the system was not tuned to them.
+
+| Check | Built-in rules (fallback) | With Gemini (live site) |
 | --- | --- | --- |
-| Dispute category (5 classes) | 23/40 (58%) | **32/40 (80%)** |
 | Amount extracted exactly | 19/19 (100%), 0 invented | 19/19 (100%), 0 invented |
 | Location found | 10/10 (100%) | 10/10 (100%) |
 | Urgent/criminal cases routed to a lawyer | 5/5 (100%) | 5/5 (100%) |
 | Lawyer alerts on ordinary cases | 0/35 | 2/35 |
+| Dispute category (5 classes) | 23/40 (58%) | **32/40 (80%)** |
 
-Fact extraction and safety routing are reliable in both modes. Gemini lifts category accuracy from 58% to 80%; the offline keyword fallback is the weak point when Gemini is unavailable. Gemini results (`evaluation/results_gemini.md`) come from the live site with `gemini-3.5-flash-lite` and can vary between model versions.
+**What this shows**
+
+- **Safety routing and fact extraction are fully reliable in both modes**: every urgent or criminal case is sent to a lawyer, and no amount is ever invented.
+- **Gemini lifts dispute classification from 58% to 80%**, which is why it is used for that step.
+- The built-in rules act as a **transparent, zero-cost baseline**. Their main gap is phrasing that doesn't use expected keywords (for example "flight refund", "gratuity" or "cheque bounced").
+- Gemini's 2 extra lawyer alerts (a landlord lock-out with threats, and a hacked UPI transfer) are cautious but defensible safety calls.
+
+Full per-case results: [`evaluation/results.md`](evaluation/results.md) (built-in rules) and [`evaluation/results_gemini.md`](evaluation/results_gemini.md) (Gemini). The test set is small and self-labelled, so these numbers indicate behaviour rather than prove accuracy at scale.
+
+### Next improvements
+
+1. **Stronger fallback classifier:** replace keyword matching with a lightweight local model (sentence embeddings + nearest-neighbour over labelled examples) to raise offline accuracy without any API cost.
+2. **Larger, independent test set:** grow to 150+ cases, including Hinglish and informal phrasing, and keep a held-out set that is never used for tuning.
+3. **Track results over time:** run the evaluation in CI so any change that lowers accuracy or safety routing is caught before deployment.
+4. **Multilingual intake:** support Hindi and other Indian languages, measured with the same method.
+
+Run the built-in rules evaluation locally:
 
 ```bash
 python -m evaluation.evaluate

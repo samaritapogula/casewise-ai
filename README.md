@@ -9,6 +9,14 @@ CaseWise AI is an India-focused civil-dispute guidance application that helps pe
 
 > **Important:** CaseWise AI provides general legal information and drafting assistance, **not legal advice, representation, an official filing, or a prediction of case success**. Facts, evidence, legal applicability, jurisdiction and deadlines require independent verification.
 
+## Screenshots
+
+| Case intake | Case timeline | Action plan |
+| --- | --- | --- |
+| ![Case intake: conversation and structured case file](docs/screenshots/02-case-intake.png) | ![Editable case timeline](docs/screenshots/03-timeline.png) | ![Legal position and next steps](docs/screenshots/05-action-plan.png) |
+
+> The free Render instance sleeps when idle, so the first visit can take ~30 seconds to load.
+
 ## What CaseWise AI does
 
 | Capability | Description |
@@ -180,6 +188,32 @@ npm run build
 ```
 
 The repository also includes a GitHub Actions deployment smoke test that builds the production container and checks that both the website and API are reachable. Tests use fictional case scenarios; **passing tests does not establish legal accuracy**.
+
+## Evaluation
+
+The offline intake engine (the part that always runs, with or without Gemini) is scored against **40 hand-labelled fictional cases** in [`evaluation/cases.json`](evaluation/cases.json). Labels were written before running the engine, and the engine was not tuned to them. Full results and every miss: [`evaluation/results.md`](evaluation/results.md).
+
+| Check | Result |
+| --- | --- |
+| Amount extracted exactly | 19/19 (100%), 0 invented |
+| Location found | 10/10 (100%) |
+| Evidence mentions detected | 12/13 (92%), 2 false positives |
+| Urgent/criminal cases routed to a lawyer | 5/5 (100%), 0 false alerts on 35 ordinary cases |
+| Dispute category (5 classes) | 23/40 (58%) |
+
+Safety routing and fact extraction are reliable; **keyword-based category detection is the weak point** (it misses phrasings like "flight refund" or "gratuity"). Gemini-assisted classification is not part of this score.
+
+```bash
+python -m evaluation.evaluate
+```
+
+## Cost and abuse protection
+
+The public demo is protected so it cannot run up an API bill:
+
+- **Per-visitor limit:** each IP may make `CASEWISE_RATE_LIMIT_PER_MIN` (default 20) API requests per minute; extra requests get HTTP 429.
+- **Daily Gemini cap:** at most `CASEWISE_GEMINI_DAILY_CAP` (default 200) Gemini calls per day across all visitors. Over the cap, the app keeps working on its offline rules.
+- **No billing attached:** use a Gemini API key from a Google AI Studio project **without billing enabled**; free-tier keys stop at Google's quota instead of charging. Render's free plan needs no card.
 
 ## Safety, privacy and limitations
 

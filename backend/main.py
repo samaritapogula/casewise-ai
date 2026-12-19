@@ -1,15 +1,17 @@
 """CaseWise AI — FastAPI service. No user-case persistence by default."""
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from io import BytesIO
 import json
+import time
 from typing import Any
 import os
 from xml.sax.saxutils import escape
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, Response
+from fastapi.responses import JSONResponse, StreamingResponse, Response
 from pydantic import BaseModel, Field
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
@@ -30,6 +32,28 @@ from .phase4 import build_document_intelligence, build_argument_outline
 app = FastAPI(title="CaseWise AI", version="0.1.0", description="Cautious Indian civil-dispute intake demo")
 origins = [origin.strip() for origin in os.getenv("CASEWISE_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if origin.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+
+RATE_LIMIT_PER_MIN = int(os.getenv("CASEWISE_RATE_LIMIT_PER_MIN", "20"))
+# shortcut: in-memory per process; entries are dropped once idle but not bounded by IP count.
+_recent_posts: dict[str, deque] = defaultdict(deque)
+
+
+@app.middleware("http")
+async def limit_api_posts(request, call_next):
+    """Allow each visitor RATE_LIMIT_PER_MIN API POSTs per minute; reply 429 beyond that."""
+    if request.method == "POST" and request.url.path.startswith("/api/"):
+        forwarded = request.headers.get("x-forwarded-for", "")
+        visitor = forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+        now = time.monotonic()
+        hits = _recent_posts[visitor]
+        while hits and now - hits[0] > 60:
+            hits.popleft()
+        if len(hits) >= RATE_LIMIT_PER_MIN:
+            return JSONResponse({"detail": "Too many requests. Please wait a minute and try again."}, status_code=429, headers={"Retry-After": "60"})
+        hits.append(now)
+        for ip in [ip for ip, q in _recent_posts.items() if not q]:
+            del _recent_posts[ip]
+    return await call_next(request)
 
 
 class Message(BaseModel):

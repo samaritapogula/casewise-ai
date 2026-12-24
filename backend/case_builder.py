@@ -13,8 +13,8 @@ from typing import Any
 
 from .engine import STORY_LIMIT, find_amounts, choose_category, clean, analyze, draft_narrative
 from .evidence_recognition import extract_evidence
-from .date_intake import FULL_DATE, RELATIVE_DATE, normalize_full, reported_date_mentions, assess_event_date_reply, date_clarification_question, event_action_labels
-from .case_enrichment import (build_context, explicit_unknown_fields, structured_facts_summary,
+from .date_intake import FULL_DATE, is_answered_date, normalize_full, reported_date_mentions, assess_event_date_reply, date_clarification_question, event_action_labels
+from .case_enrichment import (answer_status, build_context, explicit_unknown_fields, structured_facts_summary,
                               event_kind, match_primary_question, EVENT_DATE_FOLLOWUP_PREFIX)
 from .case_policy import get_case_policy
 
@@ -28,10 +28,8 @@ FIELD_LABELS = {
     "evidence": "Evidence status",
     "desired_resolution": "Requested resolution",
 }
-FIELD_ORDER = ("counterparty", "location", "event_date", "desired_resolution", "user_role", "key_event", "amount", "evidence")
-COMPLETENESS_FIELDS = ("subtype", "counterparty", "location", "key_event", "event_date", "amount", "evidence", "desired_resolution")
 QUESTIONS = {
-    "subtype": "What is the specific problem: a deposit, defective product, unpaid salary, unpaid invoice, or something else?",
+    "subtype": "What is the specific problem: a deposit, defective product, unpaid salary, unpaid rent, unpaid invoice, loan, or something else?",
     "counterparty": "Who is the other party involved (for example, the landlord, seller, employer or client)?",
     "location": "In which city and state did this dispute take place?",
     "key_event": "What exactly happened? Please describe the key event in one or two sentences.",
@@ -45,6 +43,8 @@ SUBTYPES = {
     "property": [
         ("rental_deposit", "Rental deposit", r"deposit|security money"),
         ("eviction", "Possession or eviction", r"evict|possession|vacat"),
+        ("unpaid_rent", "Unpaid rent",
+         r"unpaid rent|rent arrears|\b(?:not|n't|never|stopped|refus\w+)\s+(?:to\s+)?pa(?:y|id|ying)\b[^.!?]{0,25}\brent\b"),
         ("repairs", "Property repairs", r"repair|leak|maintenance"),
         ("ownership", "Ownership / title", r"title deed|ownership|boundary|inherit"),
     ],
@@ -60,12 +60,14 @@ SUBTYPES = {
         ("contract_terms", "Employment terms", r"offer letter|employment contract"),
     ],
     "contract": [
+        ("loan", "Loan or money lent", r"\b(?:lent|loan(?:ed|s)?|borrow\w*|repay\w*)\b"),
         ("unpaid_invoice", "Unpaid invoice", r"invoice|unpaid|payment"),
         ("breach", "Contract performance", r"breach|failed to|deliverable"),
         ("advance", "Advance payment", r"advance|deposit"),
     ],
 }
-UNKNOWN = ("", "unknown", "not known", "not sure", "unsure", "n/a?", "pending", "none given")
+MAX_EDITS = 40  # Timeline or evidence rows; later chat messages can add to the user's own.
+UNKNOWN = ("", "unknown", "not known", "not sure", "unsure", "n/a", "pending", "none given")
 
 
 def _value(value: Any, limit: int = 350) -> str:
@@ -175,10 +177,10 @@ def _sort_events(events: list[dict]) -> list[dict]:
     return events
 
 
-def _timeline(messages: list[dict], ai: dict | None, edits: list[dict] | None) -> list[dict]:
+def _timeline(messages: list[dict], edits: list[dict] | None) -> list[dict]:
     if edits is not None:
         valid = []
-        for i, row in enumerate(edits[:14]):
+        for i, row in enumerate(edits):
             if not isinstance(row, dict):
                 continue
             event = _value(row.get("event"), 500)
@@ -249,11 +251,6 @@ def _narrative_messages(messages: list[dict], context_questions: set[str] | None
             continue
         cleaned.append(message)
     return cleaned
-
-
-def _evidence(messages: list[dict], edits: list[dict] | None) -> list[dict]:
-    return extract_evidence(messages, edits)
-
 
 
 def _issues(messages: list[dict], values: dict, resolved: set[str],
@@ -340,12 +337,15 @@ def build_case(
     evidence_edits: list[dict] | None = None,
     asked_fields: list[str] | None = None,
     resolved_issues: list[str] | None = None,
+    edits_seen: int | None = None,
     story_override: str = "",
     reviewed: bool = False,
     case_id: str = "",
 ) -> dict:
     """Rebuild a case on each call. Corrections win over suggestions; nothing persists."""
-    original = analyze(messages, profile, choose_category(category, ai))
+    typed = [story_override, *(case_overrides or {}).values(), *(context_overrides or {}).values(),
+             *(value for row in [*(timeline_edits or []), *(evidence_edits or [])] for value in row.values())]
+    original = analyze(messages, profile, choose_category(category, ai), typed="\n".join(map(str, typed)))
     chosen = original["summary"]["category"]
     text = "\n".join(_value(m.get("content"), 2000) for m in messages if m.get("role") == "user")
     base = original["profile_used"]
@@ -427,6 +427,8 @@ def build_case(
         response = _value(current.get("content"), 300)
         if not response or response.endswith("?") or len(response) > (300 if matching == "event_date" else 130):
             continue
+        if matching not in ("event_date", "amount") and answer_status(response) == "not_known":
+            continue
         if matching == "event_date":
             if response.strip().casefold() not in ("yes", "no", "okay", "ok") or date_review:
                 date_review = assess_event_date_reply(response, central_event, date_review)
@@ -455,7 +457,11 @@ def build_case(
             "sources": _message_refs(messages, source_phrase) if key not in provided and _present(source_phrase) else [],
         }
 
-    timeline = _timeline(messages, ai, timeline_edits)
+    timeline = _timeline(messages, timeline_edits)
+    # Edits replace what the user saw; facts from messages sent after that are added.
+    later = [m if i >= (edits_seen if edits_seen is not None else len(messages)) else {} for i, m in enumerate(messages)]
+    if timeline_edits is not None:
+        timeline = (timeline + _timeline(later, None))[:MAX_EDITS]
     # A direct answer to "when did this event happen?" can date the
     # previously reported undated event. Avoid retaining a duplicate dated
     # paraphrase from that answer, while keeping distinct acts (complaints,
@@ -489,9 +495,17 @@ def build_case(
                 )
             ]
     timeline = _sort_events(timeline)
-    evidence = _evidence(messages, evidence_edits)
+    evidence = extract_evidence(messages, evidence_edits)
+    if evidence_edits is not None:
+        evidence += [row for row in extract_evidence(later) if row["type"] not in {item["type"] for item in evidence}]
+        evidence = evidence[:MAX_EDITS]
     context = build_context(chosen, subtype["code"], messages, context_overrides)
     unknown_fields = explicit_unknown_fields(messages, QUESTIONS)
+    # The list of problems is short: when a reply names none of them, move on instead of asking again.
+    if not subtype["code"] and "subtype" not in unknown_fields and any(
+            before.get("role") == "assistant" and before.get("content") == QUESTIONS["subtype"] and after.get("role") == "user"
+            for before, after in zip(messages, messages[1:])):
+        unknown_fields.append("subtype")
     if evidence and not _present(fields["evidence"]):
         facts["evidence"]["value"] = ", ".join(item["type"] for item in evidence[:5])
         facts["evidence"]["status"] = "reported"
@@ -503,7 +517,7 @@ def build_case(
         "counterparty": _present(fields["counterparty"]),
         "location": _present(fields["location"]),
         "key_event": _present(fields["key_event"]),
-        "event_date": bool(_date_sort(fields["event_date"])) or bool(RELATIVE_DATE.search(fields["event_date"])),
+        "event_date": is_answered_date(fields["event_date"]),
         "amount": _present(fields["amount"]) or fields["amount"].strip().lower() in ("not applicable", "n/a"),
         "evidence": bool(evidence) or _present(fields["evidence"]) or fields["evidence"].strip().lower() in ("none available", "no evidence"),
         "desired_resolution": _present(fields["desired_resolution"]),
@@ -566,7 +580,10 @@ def build_case(
     # category-specific prompt (e.g. "no terms provided") must never become
     # a spurious sentence in every drafted letter.
     grounded_story = draft_narrative(narrative_messages)
-    story = _value(story_override, STORY_LIMIT) or grounded_story or _value((ai or {}).get("story_english"), 1400)
+    if story_override.strip():
+        newer = [m for m in narrative_messages if any(m is row for row in later)]
+        story_override = _value(story_override + " " + draft_narrative(newer), STORY_LIMIT)
+    story = story_override or grounded_story or _value((ai or {}).get("story_english"), 1400)
     if not story:
         story = "A factual account has not yet been provided."
     story_status = "user_edited" if story_override.strip() else "reported" if grounded_story else "ai_suggested"
@@ -579,6 +596,7 @@ def build_case(
         "category": chosen,
         "category_label": original["summary"]["category_label"],
         "subtype": subtype,
+        "subtype_options": [[code, label] for code, label, _ in SUBTYPES.get(chosen, [])],
         "facts": facts,
         "timeline": timeline,
         "evidence": evidence,

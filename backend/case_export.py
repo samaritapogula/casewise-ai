@@ -11,6 +11,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 
+from .pdf_text import printable
+
 FIELDS = (
     ("user_role", "Your role"),
     ("counterparty", "Other party"),
@@ -39,8 +41,7 @@ def case_as_pdf(file: dict) -> bytes:
                              textColor=colors.HexColor("#14364A"), spaceBefore=9)
     body = []
     def add(value: str, style=base):
-        # ReportLab Helvetica cannot render the rupee symbol consistently.
-        safe = escape(str(value or "").replace("₹", "INR ")).replace("\n", " ")
+        safe = escape(printable(value)).replace("\n", " ")
         body.append(Paragraph(safe, style))
     add("CASEWISE AI | REVIEWED CASE FILE", heading)
     add("Factual information only. Not independently verified, legal advice, a legal notice or a court filing.", small)

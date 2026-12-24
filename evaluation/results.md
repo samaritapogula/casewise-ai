@@ -1,11 +1,11 @@
 # CaseWise AI: intake evaluation
 
-40 hand-labelled fictional cases (`evaluation/cases.json`), scored against the offline rule engine (no Gemini). Labels were written before running the engine; the engine was not tuned to them.
+40 hand-labelled fictional cases (`evaluation/cases.json`), scored against the offline rule engine (no Gemini). Labels were written before running the engine, and the dispute-type rules were not tuned to them. The amounts in P05 and E06 ("20k", "14k") were unlabelled until 24 Dec 2026, when the engine learned to read them. All ten places are in the engine's built-in list; a place outside it is asked for instead.
 
 | Check | Result |
 | --- | --- |
 | Dispute category (5 classes) | 23/40 (58%) |
-| Amount extracted exactly (cases with an amount) | 19/19 (100%) |
+| Amount extracted exactly (cases with an amount) | 21/21 (100%) |
 | Amount invented when none stated | 0 |
 | Location found (cases naming a place) | 10/10 (100%) |
 | Evidence mentions detected (recall) | 12/13 (92%) |

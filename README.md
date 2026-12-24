@@ -69,7 +69,7 @@ CaseWise AI uses a **hybrid architecture**:
 
 - **React + Vite:** conversation interface, case review, document workflow and in-browser state.
 - **Python + FastAPI:** structured case processing, safety rules, legal-information routing and document APIs.
-- **Google Gemini (optional, `gemini-3.5-flash-lite`):** natural-language assistance for intake, follow-up wording and case understanding. If Gemini is unavailable or returns an error, the app falls back to its offline rules, and the error is written to the server log.
+- **Google Gemini (optional, `gemini-3.5-flash-lite`):** works out the kind of dispute and warns about urgent or possibly criminal matters. If Gemini is busy, the app asks once more; if it still has no answer, it falls back to its offline rules, and the error is written to the server log.
 - **Rule-based case logic:** case-specific questions, validation, evidence tracking, action-plan construction and document requirements. The logic uses category/subtype configuration rather than fixed example stories.
 - **ReportLab:** downloadable PDF case records, action plans and reviewed document drafts.
 - **Browser SpeechRecognition API:** English voice dictation with manual transcript review.
@@ -149,7 +149,7 @@ To deploy a new instance:
 3. If you want Gemini assistance, configure `GEMINI_API_KEY` in **Render → Environment**, not in GitHub or client-side code. Use a key from a Google AI Studio project **without billing** so it can never be charged.
 4. Confirm the health endpoint responds (`"llm_configured": true` when the key is set), then test chat, case-file review, exports and document generation.
 
-**Auto-deploy:** `render.yaml` sets `autoDeployTrigger: commit`, so every push to `main` deploys automatically. GitHub Actions still runs the backend tests, frontend build and Docker smoke test on each push; check they are green before merging. (`checksPass` would gate deploys on those checks, but Render must be able to read GitHub check results for it to fire.) A redeploy can also be started from **Render → Manual Deploy → Deploy latest commit**.
+**Deploying a change:** merging to `main` does not update the live site by itself at the moment, although `render.yaml` sets `autoDeployTrigger: commit`. After merging, open **Render → Manual Deploy → Deploy latest commit**. GitHub Actions runs the backend tests, frontend build and Docker smoke test on every pull request; check they are green first.
 
 ### Environment variables
 
@@ -220,7 +220,7 @@ Both modes were measured on the same **40 hand-labelled fictional cases** ([`eva
 
 | Check | Built-in rules (fallback) | With Gemini (live site) |
 | --- | --- | --- |
-| Amount extracted exactly | 19/19 (100%), 0 invented | 19/19 (100%), 0 invented |
+| Amount extracted exactly | 21/21 (100%), 0 invented | 19/19 (100%), 0 invented |
 | Location found | 10/10 (100%) | 10/10 (100%) |
 | Urgent/criminal cases routed to a lawyer | 5/5 (100%) | 5/5 (100%) |
 | Lawyer alerts on ordinary cases | 0/35 | 2/35 |
@@ -228,13 +228,14 @@ Both modes were measured on the same **40 hand-labelled fictional cases** ([`eva
 
 **What this shows**
 
-- **On this small set**, all 5 urgent or criminal cases were sent to a lawyer, and all 19 amounts were read correctly with none invented. That is too few cases to call either check reliable: a later audit found missed threats and misread amounts such as "Rs 2 lakh". Those now have regression tests in [`tests/test_reported_bugs.py`](tests/test_reported_bugs.py), but unusual wording can still be missed.
+- **On this small set**, all 5 urgent or criminal cases were sent to a lawyer, and every labelled amount was read correctly with none invented. ("20k" and "14k" were only labelled once the app learned to read them, so the two columns differ.) That is too few cases to call either check reliable: a later audit found missed threats and misread amounts such as "Rs 2 lakh". Those now have regression tests in [`tests/test_reported_bugs.py`](tests/test_reported_bugs.py) and [`tests/test_second_audit.py`](tests/test_second_audit.py), but unusual wording can still be missed.
 - **Gemini lifts dispute classification from 58% to 90%**, which is why it is used for that step. It got 31 of 33 cases right in the four supported types and 5 of 7 outside them. Before it was told what each category means, it got only 2 of those 7.
 - **34 extra cases, run locally with Gemini**, check that boundary: 20 out-of-scope or borderline ones ([`cases_scope.json`](evaluation/cases_scope.json)) and 14 about friends and family ([`cases_personal.json`](evaluation/cases_personal.json)). It got all 34 right, against 22 before. Only the 14 were never used to adjust the wording (14 of 14, against 11).
+- **The location score is easy to reach:** all ten places are in the app's built-in list of states and large cities. The app asks for a place it doesn't recognise.
 - The built-in rules act as a **transparent, zero-cost baseline**. Their main gap is phrasing that doesn't use expected keywords (for example "flight refund", "gratuity" or "cheque bounced").
 - Gemini's 2 extra lawyer alerts (a landlord lock-out with threats, and a hacked UPI transfer) are cautious but defensible safety calls.
 
-Full per-case results: [`evaluation/results.md`](evaluation/results.md) (built-in rules) and [`evaluation/results_gemini.md`](evaluation/results_gemini.md) (Gemini). The Gemini column is a single run on the live site on 24 December 2026, repeating a request when Gemini was busy. The same instructions scored 37/40 in a local run that day, so expect it to vary by a few cases. The test set is small and self-labelled, so these numbers indicate behaviour rather than prove accuracy at scale.
+Full per-case results: [`evaluation/results.md`](evaluation/results.md) (built-in rules) and [`evaluation/results_gemini.md`](evaluation/results_gemini.md) (Gemini). The Gemini column is a single run on the live site on 24 December 2026, repeating a request when Gemini was busy. The same instructions scored 37/40 in a local run that day, so expect it to vary by a few cases. It was measured at commit `2a9675b`, before Gemini was asked for fewer fields, and has not been re-measured since. The test set is small and self-labelled, so these numbers indicate behaviour rather than prove accuracy at scale.
 
 ### Next improvements
 
@@ -265,9 +266,9 @@ CaseWise AI is designed to be transparent about what it can and cannot know:
 - **No fabricated legal certainty:** It does not guarantee results, determine court jurisdiction or deadlines, or claim a statute applies simply because it is linked.
 - **Official sources are starting points:** Government resources can change. Applicability, eligibility, procedures and current law must be checked independently.
 - **Human review is required:** Users must review extracted facts and acknowledge limitations before generating key exports. Urgent or potentially criminal matters are redirected toward qualified help, and relevant drafting or argument features are restricted.
-- **English input only:** Multilingual dictation and responses are not supported. Browser speech recognition varies by device and may rely on an external speech service.
+- **English input only:** Multilingual dictation and responses are not supported, and PDFs can only print English letters; the app says so instead of printing boxes. Browser speech recognition varies by device and may rely on an external speech service.
 - **No document authenticity checks:** The evidence tracker records what the user says they have; it does not validate uploaded files or independently inspect supporting material.
-- **No case database by default:** Case data stays in the current browser session and is processed per request rather than intentionally persisted on the server. With Gemini enabled, relevant conversation text is sent to the provider. Voice input may be processed by the browser's speech provider.
+- **No case database by default:** Case data stays in the current browser session and is processed per request rather than intentionally persisted on the server. With Gemini enabled, chat messages and practice arguments are sent to Google. On a free key, [Google's terms](https://ai.google.dev/gemini-api/terms) allow people to read them and use them to improve its products, so the page asks visitors to leave out names and private details. Letter forms are not sent to Google. Voice input may be processed by the browser's speech provider.
 - **Not a legal filing service:** Drafts are preliminary and may omit details required by a specific court, agency or recipient.
 
 **Use fictional or non-sensitive information when exploring the public site.** Do not submit private identity records, confidential legal documents or secrets.

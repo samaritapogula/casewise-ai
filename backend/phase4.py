@@ -13,23 +13,20 @@ DOCUMENT_REQUIREMENTS = {
         "extra": [
             ("prior_contact", "What have you already asked the other party to do?", False),
         ],
-        "recipient_required": False,
     },
     "notice": {
         "title": "Legal notice outline",
         "extra": [
             ("prior_contact", "What communications or attempts to settle have already occurred?", False),
         ],
-        "recipient_required": False,
     },
     "complaint": {
         "title": "Complaint draft",
         "extra": [
-            ("recipient_name", "Which office or organization will receive this complaint?", True),
+            ("recipient_name", "Which office or organization will receive this complaint?", False),
             ("prior_contact", "Have you contacted the other party or attempted resolution?", False),
-            ("office_action", "What would you like that office to consider doing?", True),
+            ("office_action", "What would you like that office to consider doing?", False),
         ],
-        "recipient_required": True,
     },
     "reply": {
         "title": "Reply draft",
@@ -37,16 +34,14 @@ DOCUMENT_REQUIREMENTS = {
             ("received_communication", "What actual communication or allegation are you replying to? Include its sender and date if available.", True),
             ("reply_points", "Which exact statements in that communication do you want to respond to?", True),
         ],
-        "recipient_required": False,
     },
     "application": {
         "title": "Application for assistance",
         "extra": [
-            ("recipient_name", "Which institution will receive the application?", True),
+            ("recipient_name", "Which institution will receive the application?", False),
             ("assistance_requested", "What specific assistance are you seeking?", True),
             ("prior_contact", "Have you taken any previous steps?", False),
         ],
-        "recipient_required": True,
     },
 }
 

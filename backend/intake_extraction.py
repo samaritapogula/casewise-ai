@@ -17,11 +17,36 @@ _COMMON = {
     "Customer", "Retailer", "Vendor", "Provider", "Owner", "Manager",
     "The", "This", "That", "Someone", "Somebody", "Unknown", "None",
     "A", "An", "Online", "Receipt", "Agreement", "Invoice",
+    "Rs", "Rs.", "INR", "HR", "My", "Is", "Was", "Has", "Had", "Did", "Does", "Will", "Never", "Not", "And", "But",
 }
 _MONTHS = {
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
 }
+_STATES = (
+    "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
+    "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka",
+    "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya",
+    "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim",
+    "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand",
+    "West Bengal", "Delhi", "Chandigarh", "Jammu and Kashmir", "Ladakh",
+    "Puducherry", "Lakshadweep", "Andaman and Nicobar Islands",
+    "Dadra and Nagar Haveli and Daman and Diu",
+)
+# Million-plus cities and other common ones; a place not listed here is simply asked for.
+_CITIES = (
+    "Agra", "Ahmedabad", "Ajmer", "Aligarh", "Allahabad", "Amritsar", "Aurangabad", "Bangalore", "Bareilly", "Belagavi",
+    "Bengaluru", "Bhavnagar", "Bhopal", "Bhubaneswar", "Bikaner", "Calicut", "Chandigarh", "Chennai", "Coimbatore",
+    "Cuttack", "Dehradun", "Dhanbad", "Durgapur", "Faridabad", "Ghaziabad", "Gorakhpur", "Greater Noida", "Guntur",
+    "Gurgaon", "Gurugram", "Guwahati", "Gwalior", "Howrah", "Hubli", "Hyderabad", "Imphal", "Indore", "Jabalpur",
+    "Jaipur", "Jalandhar", "Jammu", "Jamnagar", "Jamshedpur", "Jhansi", "Jodhpur", "Kanpur", "Kochi", "Kolhapur",
+    "Kolkata", "Kota", "Kozhikode", "Lucknow", "Ludhiana", "Madurai", "Mangalore", "Mangaluru", "Meerut", "Moradabad",
+    "Mumbai", "Mysore", "Mysuru", "Nagpur", "Nashik", "Navi Mumbai", "Nellore", "New Delhi", "Noida", "Patna",
+    "Prayagraj", "Pune", "Raipur", "Rajahmundry", "Rajkot", "Ranchi", "Rourkela", "Salem", "Shimla", "Siliguri",
+    "Solapur", "Srinagar", "Surat", "Thane", "Thiruvananthapuram", "Tiruchirappalli", "Tirupati", "Udaipur", "Ujjain",
+    "Vadodara", "Varanasi", "Vijayawada", "Visakhapatnam", "Vizag", "Warangal",
+)
+_PLACES = {name.casefold(): name for name in (*_CITIES, *_STATES)}
 
 
 def _party_patterns(category: str) -> list[str]:
@@ -59,21 +84,11 @@ def extract_counterparty(user_messages: list[str], category: str) -> str:
                 words = name.split()
                 # "The seller" / "my landlord" / ordinary title words are
                 # not proper names, even when capitalized at sentence start.
-                if words and words[0] not in _COMMON and words[0] not in _MONTHS:
+                if words and words[0] not in _COMMON and words[0] not in _MONTHS and name.casefold() not in _PLACES:
                     return name[:160]
     return ""
 
 
-_STATES = (
-    "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
-    "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka",
-    "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya",
-    "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim",
-    "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand",
-    "West Bengal", "Delhi", "Chandigarh", "Jammu and Kashmir", "Ladakh",
-    "Puducherry", "Lakshadweep", "Andaman and Nicobar Islands",
-    "Dadra and Nagar Haveli and Daman and Diu",
-)
 _STATE_NAMES = "|".join(re.escape(name) for name in sorted(_STATES, key=len, reverse=True))
 _CITY = r"[A-Z][A-Za-z'’-]+(?:\s+[A-Z][A-Za-z'’-]+){0,3}"
 _LOCATION_PAIR = re.compile(
@@ -81,6 +96,10 @@ _LOCATION_PAIR = re.compile(
     rf"(?P<city>{_CITY})\s*,\s*(?P<state>{_STATE_NAMES})\b",
     re.I,
 )
+
+
+_LOCATION_NAME = re.compile(
+    rf"\b(?:in|at|from)\s+({'|'.join(re.escape(name) for name in sorted(_PLACES, key=len, reverse=True))})\b", re.I)
 
 
 def extract_location(user_messages: list[str]) -> str:
@@ -91,4 +110,5 @@ def extract_location(user_messages: list[str]) -> str:
             city = re.sub(r"\s+", " ", match.group("city")).strip()
             state = re.sub(r"\s+", " ", match.group("state")).strip()
             return f"{city}, {state}"[:160]
-    return ""
+    match = _LOCATION_NAME.search("\n".join(user_messages))
+    return _PLACES[match.group(1).casefold()] if match else ""

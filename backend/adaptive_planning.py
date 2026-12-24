@@ -6,7 +6,6 @@ Potential legal channels and source URLs remain in the separate official
 source registry; this module never invents statutes, forums or deadlines.
 """
 from __future__ import annotations
-from typing import Any
 
 from .case_policy import get_case_policy
 
@@ -280,8 +279,6 @@ def build_adaptive_plan(
         "stage": stage,
         "actions": actions,
         "context_questions": questions,
-        "pending_context_questions": [row for row in questions if row.get("status") == "missing"],
         "document_recommendations": _recommendations(case, policy, code),
         "case_focus": case.get("structured_summary", {}),
-        "policy_focus": policy["focus"],
     }

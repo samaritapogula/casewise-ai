@@ -15,16 +15,23 @@ _MONTH = (
     r"Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
 )
 _DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+_YEAR = r"(?:19|20)\d{2}"
 FULL_DATE = re.compile(
-    rf"\b(?:{_DAY}\s+(?:of\s+)?{_MONTH},?\s+20\d{{2}}|"
-    rf"{_MONTH}\s+{_DAY},?\s+20\d{{2}}|"
-    r"20\d{2}-\d{2}-\d{2}|\d{1,2}([/.-])\d{1,2}\1(?:20)?\d{2})\b", re.I,
+    rf"\b(?:{_DAY}\s+(?:of\s+)?{_MONTH},?\s+{_YEAR}|"
+    rf"{_MONTH}\s+{_DAY},?\s+{_YEAR}|"
+    rf"{_YEAR}-\d{{2}}-\d{{2}}|\d{{1,2}}([/.-])\d{{1,2}}\1(?:{_YEAR}|\d{{2}}))\b", re.I,
 )
+MONTH_YEAR = re.compile(rf"\b{_MONTH},?\s+(?:of\s+)?{_YEAR}\b", re.I)
+# A month alone, only as a whole reply: "may" is usually not a month.
+_MONTH_REPLY = re.compile(
+    rf"(?:(?:it|was|sometime|some\s+time|in|during|around|about|early|mid|late|since|last)\s+)*({_MONTH})\.?", re.I)
 PARTIAL_DATE = re.compile(
     rf"\b(?:{_DAY}\s+(?:of\s+)?{_MONTH}|{_MONTH}\s+{_DAY})\b", re.I,
 )
 RELATIVE_DATE = re.compile(
-    r"\b(?:yesterday|today|last month|last week|two weeks ago|three days ago|recently)\b", re.I,
+    r"\b(?:yesterday|today|recently|(?:last|this)\s+(?:week|month|year)|"
+    r"(?:\d{1,3}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a\s+few|a\s+couple\s+of)\s+"
+    r"(?:day|week|month|year)s?\s+ago)\b", re.I,
 )
 # Action stems describe grammatical events, not names, disputes or example data.
 ACTION_WORD = re.compile(
@@ -91,6 +98,21 @@ def normalize_full(value: str) -> str:
     return ""
 
 
+def normalize_month_year(value: str) -> str:
+    value = re.sub(r"\bsept\b", "Sep", re.sub(r",|\bof\b", " ", value), flags=re.I)
+    for fmt in ("%B %Y", "%b %Y"):
+        try:
+            return datetime.strptime(" ".join(value.split()).title(), fmt).strftime("%B %Y")
+        except ValueError:
+            continue
+    return ""
+
+
+def is_answered_date(value: str) -> bool:
+    """A calendar date, a month with its year, or a relative date such as '3 months ago'."""
+    return bool(normalize_full(value) or MONTH_YEAR.search(value) or RELATIVE_DATE.search(value))
+
+
 def _normalize_partial(value: str) -> str:
     value = _plain(value)
     for fmt in ("%d %B", "%B %d", "%d %b", "%b %d"):
@@ -110,11 +132,12 @@ def reported_date_mentions(text: str) -> list[dict[str, str | int]]:
     """List explicit, relative and yearless dates in source order."""
     matches: list[dict[str, str | int]] = []
     occupied: list[tuple[int, int]] = []
-    for kind, pattern in (("full", FULL_DATE), ("relative", RELATIVE_DATE), ("partial", PARTIAL_DATE)):
+    for kind, pattern in (("full", FULL_DATE), ("month_year", MONTH_YEAR), ("relative", RELATIVE_DATE), ("partial", PARTIAL_DATE)):
         for m in pattern.finditer(text):
             if any(a < m.end() and m.start() < b for a, b in occupied):
                 continue
             normalized = (normalize_full(m.group()) if kind == "full"
+                          else normalize_month_year(m.group()) if kind == "month_year"
                           else _normalize_partial(m.group()) if kind == "partial"
                           else m.group())
             if not normalized:
@@ -146,9 +169,10 @@ def assess_event_date_reply(
     """
     value = str(response or "").strip()[:400]
     prev = previous or {}
-    if re.fullmatch(r"20\d{2}", value) and prev.get("status") == "partial_year":
-        partial = prev.get("candidate", "")
-        full = normalize_full(partial + " " + value)
+    year = re.fullmatch(rf"(?i)(?:(?:it|was|in)\s+)*({_YEAR})\.?", value)
+    if year and prev.get("status") == "partial_year":
+        partial = prev.get("candidate", "") + " " + year.group(1)
+        full = normalize_full(partial) or normalize_month_year(partial)
         if full:
             return {"status": "accepted", "value": full, "candidate": full}
 
@@ -159,6 +183,10 @@ def assess_event_date_reply(
         if prev.get("status") in ("different_event", "partial_year") and prev.get("candidate"):
             return {"status": "partial_year", "value": "", "candidate": prev["candidate"]}
     mentions = reported_date_mentions(value)
+    month = _MONTH_REPLY.fullmatch(value)
+    if not mentions and month:
+        name = normalize_month_year(month.group(1) + " 2000").split()[0]
+        return {"status": "partial_year", "value": "", "candidate": name, "kind": "partial"}
     if not mentions:
         return {"status": "no_date", "value": "", "candidate": ""}
     expected_actions = _actions(disputed_event)

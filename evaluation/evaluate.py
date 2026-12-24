@@ -68,7 +68,9 @@ def report(rows, confusion):
         "# CaseWise AI: intake evaluation",
         "",
         f"{n} hand-labelled fictional cases (`evaluation/cases.json`), scored against the offline rule engine "
-        "(no Gemini). Labels were written before running the engine; the engine was not tuned to them.",
+        "(no Gemini). Labels were written before running the engine, and the dispute-type rules were not tuned to them. "
+        "The amounts in P05 and E06 (\"20k\", \"14k\") were unlabelled until 24 Dec 2026, when the engine learned to read them. "
+        "All ten places are in the engine's built-in list; a place outside it is asked for instead.",
         "",
         "| Check | Result |",
         "| --- | --- |",

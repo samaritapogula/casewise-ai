@@ -6,7 +6,6 @@ jurisdiction, limitation periods, eligibility, or likelihood of winning.
 """
 from __future__ import annotations
 
-from datetime import date
 from typing import Any
 
 from .adaptive_planning import build_adaptive_plan
@@ -108,10 +107,6 @@ def _usable(value: Any) -> bool:
 def _fact(case: dict, key: str) -> str:
     return str(case.get("facts", {}).get(key, {}).get("value", "")).strip()
 
-def _action(id: str, title: str, instructions: str, refs: list[str], checked: dict[str, bool]) -> dict:
-    return {"id": id, "title": title, "instructions": instructions,
-            "source_ids": refs, "completed": checked.get(id) is True}
-
 def build_legal_plan(case: dict, *, completed_actions: dict[str, bool] | None = None) -> dict:
     """Build a new plan from a Phase 2 case file. No API key or persistence needed."""
     category = case.get("category", "other")
@@ -210,7 +205,7 @@ def build_legal_plan(case: dict, *, completed_actions: dict[str, bool] | None = 
         "context_questions": adaptive["context_questions"],
         "document_recommendations": adaptive["document_recommendations"],
         "source_reviewed_on": VERIFIED_ON,
-        "source_status": "Official source URLs manually reviewed 9 November 2026; not checked live per request. Law and coverage may change.",
+        "source_status": "Official source URLs manually reviewed " + VERIFIED_ON + "; not checked live per request. Law and coverage may change.",
         "sources": sources,
         "statute_references": statutes,
         "supporting_reports": reported[:8],

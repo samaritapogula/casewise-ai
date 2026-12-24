@@ -1,41 +1,53 @@
-"""Conservative, curated India-wide navigation sources, reviewed 2026-11-08.
+"""Conservative, curated India-wide navigation sources, reviewed 2026-11-09.
 
 These links are *not* a representation that a user's claim satisfies a legal test.
 State-specific laws, limitation and eligibility are deliberately not guessed.
 """
 
-VERIFIED_ON = "2026-11-08"
+VERIFIED_ON = "2026-11-09"
 
 SOURCES = {
     "nalsa": {
-        "id": "nalsa",
-        "title": "National Legal Services Authority — Legal Aid",
+        "id": "nalsa", "kind": "legal_aid",
+        "title": "NALSA — Free legal aid and eligibility",
         "url": "https://nalsa.gov.in/legal-aid/",
-        "description": "Official guidance on applying for legal aid through legal services authorities; eligibility must be checked.",
+        "description": "Official information on legal aid, applications and finding legal-services offices.",
+    },
+    "consumer_law": {
+        "id": "consumer_law", "kind": "statute",
+        "title": "Consumer Protection Act, 2019 — Department of Consumer Affairs",
+        "url": "https://consumeraffairs.gov.in/pages/consumer-protection-acts",
+        "description": "Official publication and rules; whether a transaction qualifies needs fact-specific checking.",
     },
     "nch": {
-        "id": "nch",
-        "title": "National Consumer Helpline",
+        "id": "nch", "kind": "complaint_channel",
+        "title": "National Consumer Helpline — official portal",
         "url": "https://consumerhelpline.gov.in/public/contact",
-        "description": "Government consumer grievance help; available channels include the NCH portal and helpline 1915.",
+        "description": "Consumer grievance support at the pre-litigation stage (portal or helpline 1915); it is not a court judgment.",
     },
     "ejagriti": {
-        "id": "ejagriti",
-        "title": "e-Jagriti — Consumer Commissions",
+        "id": "ejagriti", "kind": "filing_channel",
+        "title": "e-Jagriti — Consumer Commission platform",
         "url": "https://e-jagriti.gov.in/",
-        "description": "Official consumer-commission platform for complaint filing and case tracking; jurisdiction and admissibility require checking.",
+        "description": "Official consumer complaint filing/tracking; verify commission jurisdiction and procedure.",
     },
-    "samadhan": {
-        "id": "samadhan",
+    "contract_law": {
+        "id": "contract_law", "kind": "statute",
+        "title": "Indian Contract Act, 1872 — India Code",
+        "url": "https://www.indiacode.nic.in/handle/123456789/2187?col=123456789%2F1362",
+        "description": "Official statute reference; contractual remedies turn on agreement and facts.",
+    },
+    "up_tenancy": {
+        "id": "up_tenancy", "kind": "state_statute",
+        "title": "Uttar Pradesh Regulation of Urban Premises Tenancy Act, 2021 — India Code",
+        "url": "https://www.indiacode.nic.in/handle/123456789/21157",
+        "description": "Possible state tenancy reference only for qualifying urban premises in UP; coverage must be checked.",
+    },
+    "labour": {
+        "id": "labour", "kind": "information_channel",
         "title": "Chief Labour Commissioner — Online Services",
         "url": "https://clc.gov.in/clc/online-services",
-        "description": "Official information on SAMADHAN for eligible industrial disputes and worker claims; coverage depends on worker status and applicable law.",
-    },
-    "contract": {
-        "id": "contract",
-        "title": "India Code — Indian Contract Act, 1872",
-        "url": "https://www.indiacode.nic.in/handle/123456789/2187?col=123456789%2F1362",
-        "description": "Official central statute reference. Whether and how it applies depends on the agreement and facts.",
+        "description": "Official guidance on labour online services, including SAMADHAN; claims and worker status require checking.",
     },
 }
 
@@ -53,7 +65,7 @@ CATEGORIES = {
             "Write a factual request for clarification or resolution to the other party and keep proof of delivery.",
             "Ask a local civil lawyer or legal-aid office to check the applicable state rules and any filing deadline.",
         ],
-        "source_ids": ["nalsa", "contract"],
+        "source_ids": ["nalsa", "contract_law"],
     },
     "consumer": {
         "title": "Consumer complaint & refund",
@@ -83,7 +95,7 @@ CATEGORIES = {
             "Ask the employer or HR in writing for the payment breakdown and a proposed resolution.",
             "Check whether a relevant labour authority or SAMADHAN process applies to your status and claim; seek professional advice on deadlines.",
         ],
-        "source_ids": ["samadhan", "nalsa"],
+        "source_ids": ["labour", "nalsa"],
     },
     "contract": {
         "title": "Contract & payment",
@@ -98,7 +110,7 @@ CATEGORIES = {
             "Request the outstanding payment or agreed performance in writing, without asserting unverified legal penalties.",
             "Have a lawyer check whether the agreement, limitation rules and dispute-resolution terms affect your options.",
         ],
-        "source_ids": ["contract", "nalsa"],
+        "source_ids": ["contract_law", "nalsa"],
     },
     "other": {
         "title": "Needs category review",

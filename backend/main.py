@@ -19,14 +19,15 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 
-from .engine import STORY_LIMIT, analyze, choose_category, make_draft
+from .engine import STORY_LIMIT, analyze, choose_category, find_danger, make_draft
 from .knowledge import SOURCES, VERIFIED_ON
 from .llm import is_configured
 from .workflow import extract_case, practice_argument
-from .case_builder import build_case
+from .case_builder import MAX_EDITS, build_case
 from .case_export import case_as_json, case_as_pdf
 from .legal_plan import build_legal_plan
 from .action_plan_export import as_pdf as action_plan_pdf
+from .pdf_text import printable
 from .phase4 import build_document_intelligence, build_argument_outline
 
 app = FastAPI(title="CaseWise AI", version="0.1.0", description="Cautious Indian civil-dispute intake demo")
@@ -62,6 +63,10 @@ async def limit_api_posts(request, call_next):
     return await call_next(request)
 
 
+SCOPE_NOTE = ("This may be outside what CaseWise covers: rent, shopping, jobs, contracts and loans. "
+              "You can still organise your facts here, but ask a lawyer or legal-aid office where to take it.")
+
+
 class Message(BaseModel):
     role: str = Field(pattern="^(user|assistant)$")
     content: str = Field(min_length=1, max_length=2000)
@@ -77,8 +82,9 @@ class Request(BaseModel):
     case_id: str = Field(default="", max_length=48)
     case_overrides: dict[str, str] = Field(default_factory=dict)
     context_overrides: dict[str, str] = Field(default_factory=dict, max_length=12)
-    timeline_edits: list[dict[str, Any]] | None = Field(default=None, max_length=14)
-    evidence_edits: list[dict[str, Any]] | None = Field(default=None, max_length=18)
+    timeline_edits: list[dict[str, Any]] | None = Field(default=None, max_length=MAX_EDITS)
+    evidence_edits: list[dict[str, Any]] | None = Field(default=None, max_length=MAX_EDITS)
+    edits_seen: int | None = None  # How many messages the edits above already take into account.
     asked_fields: list[str] = Field(default_factory=list, max_length=60)
     resolved_issues: list[str] = Field(default_factory=list, max_length=16)
     story_override: str = Field(default="", max_length=STORY_LIMIT)
@@ -103,8 +109,8 @@ def flagged_by_ai(request: Request) -> bool:
     return (request.ai_suggestion or {}).get("risk_flag") in ("urgent", "criminal")
 
 
-def refuse_flagged_case(request: Request) -> None:
-    if flagged_by_ai(request):
+def refuse_flagged_case(request: Request, typed: str = "") -> None:
+    if flagged_by_ai(request) or any(find_danger(typed)):
         raise ValueError("This feature is disabled for potentially urgent or criminal matters; seek a qualified lawyer.")
 
 
@@ -127,6 +133,7 @@ def build_case_from_request(request: Request, ai: dict | None = None) -> dict:
         evidence_edits=request.evidence_edits,
         asked_fields=request.asked_fields,
         resolved_issues=request.resolved_issues,
+        edits_seen=request.edits_seen,
         story_override=request.story_override,
         reviewed=request.reviewed,
         case_id=request.case_id,
@@ -145,12 +152,14 @@ def analyze_case(request: Request):
         data["summary"]["ai_extracted_case"] = proposed
         if proposed and proposed.get("risk_flag") in ("urgent", "criminal"):
             data["needs_lawyer"] = True
-            data["next_steps"] = ["Consult a qualified local lawyer promptly and preserve relevant dates, documents and notices."]
             data["safety_flags"].insert(0, "Potential urgent/criminal issue flagged by AI; this prototype cannot assess it. Seek professional advice.")
         case = build_case_from_request(request, proposed)
         data["case_file"] = case
         data["legal_plan"] = build_legal_plan(case, completed_actions=request.completed_actions)
         data["language"] = "en"
+        # Only Gemini's "other" counts: the keyword rules also answer "other" when they miss a word.
+        outside = data["summary"]["category"] == "other" and proposed and proposed.get("category") == "other"
+        data["scope_note"] = SCOPE_NOTE if outside else ""
         if data["needs_lawyer"]:
             data["assistant_message"] = "This may be urgent or outside the civil-only prototype. Seek help from a qualified local lawyer promptly; do not rely on generated legal advice."
         else:
@@ -236,7 +245,7 @@ def argument_outline(request: Request):
 @app.post("/api/practice")
 def rehearse(request: PracticeRequest):
     try:
-        refuse_flagged_case(request)
+        refuse_flagged_case(request, request.argument)
         data = analyze(as_dict(request), request.profile, choose_category(request.category, request.ai_suggestion))
         return practice_argument(data, request.argument)
     except ValueError as exc:
@@ -256,6 +265,7 @@ def preview_draft(request: Request):
             as_dict(request), request.profile, choose_category(request.category, request.ai_suggestion),
             confirmed=request.confirmed, document_type=request.document_type,
         )
+        printable(draft_text)  # Say so now, not after the user has edited the preview.
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return Response(
@@ -272,18 +282,19 @@ def preview_draft(request: Request):
 @app.post("/api/draft")
 def make_pdf(request: Request):
     try:
-        refuse_flagged_case(request)
+        refuse_flagged_case(request, request.edited_draft)
         draft_text = make_draft(as_dict(request), request.profile, choose_category(request.category, request.ai_suggestion), confirmed=request.confirmed, document_type=request.document_type)
+        draft_text, edited_draft = printable(draft_text), printable(request.edited_draft)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if request.edited_draft.strip():
+    if edited_draft.strip():
         # The user is responsible for any substantive changes to the generated
         # draft. The app does not certify edited text and cannot remove its
         # permanent review notice.
         draft_text = (
             "CASEWISE AI | USER-EDITED PRELIMINARY DRAFT\n"
             "User-edited wording has not been independently validated. Not a court filing or formal legal notice.\n\n"
-            + request.edited_draft.strip()
+            + edited_draft.strip()
             + "\n\nREVIEW BEFORE SENDING: Confirm facts, dates, recipient, evidence, applicable law and procedure. "
             "Seek qualified professional review. This is not legal advice or an official filing."
         )
@@ -301,7 +312,7 @@ def make_pdf(request: Request):
         else:
             # Only escaped user input is ever passed to ReportLab markup.
             chosen_style = header if index == 0 else caption if index == 1 or line.startswith("REVIEW BEFORE") else subject if line.startswith("Subject:") or line.rstrip().endswith(":") or line.startswith("PURPOSE - ") else normal
-            story.append(Paragraph(escape(line.replace("₹", "INR ")).replace("\n", " "), chosen_style))
+            story.append(Paragraph(escape(line), chosen_style))
     doc.build(story)
     result.seek(0)
     return StreamingResponse(result, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="casewise-{request.document_type}-draft.pdf"', "Cache-Control": "no-store"})

@@ -65,7 +65,7 @@ def _availability(content: str, start: int) -> str:
 def extract_evidence(messages: list[dict], edits: list[dict] | None = None) -> list[dict]:
     if edits is not None:
         entries = []
-        for i, row in enumerate(edits[:18]):
+        for i, row in enumerate(edits):
             if not isinstance(row, dict):
                 continue
             description = str(row.get("description") or "").strip()[:300]

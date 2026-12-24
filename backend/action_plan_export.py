@@ -9,6 +9,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 
+from .pdf_text import printable
+
 def as_pdf(plan: dict) -> bytes:
     output = BytesIO()
     doc = SimpleDocTemplate(output, pagesize=A4, rightMargin=49, leftMargin=49,
@@ -24,7 +26,7 @@ def as_pdf(plan: dict) -> bytes:
                            textColor=colors.HexColor("#5b6b73"))
     story = []
     def para(value, style=normal):
-        story.append(Paragraph(escape(str(value or "")).replace("₹", "INR "), style))
+        story.append(Paragraph(escape(printable(value)), style))
     para("CASEWISE AI - PERSONAL ACTION PLAN", h1)
     para("For information and user review only. Not a legal opinion, filing instruction or guarantee of outcome.", small)
     para("Case reference: " + plan.get("case_id", ""), small)

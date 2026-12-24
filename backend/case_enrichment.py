@@ -9,8 +9,9 @@ from .case_policy import get_case_policy
 UNKNOWN_ANSWERS = {
     "unknown", "not known", "not sure", "unsure", "i don't know",
     "i do not know", "don't know", "do not know", "none known",
-    "not available", "i cannot remember", "can't remember",
+    "not available", "i cannot remember", "can't remember", "n/a", "na", "no idea",
 }
+_NOT_KNOWN_START = re.compile(r"(?:i\s+)?(?:do not|don't|dont)\s+(?:know|remember)\b(?:(?!\bbut\b)[^,.;]){0,30}")
 
 
 def _sanitize(value: Any, limit: int = 500) -> str:
@@ -20,7 +21,8 @@ def _sanitize(value: Any, limit: int = 500) -> str:
 def answer_status(value: str) -> str:
     if not value:
         return "missing"
-    return "not_known" if value.strip().casefold().strip(". ") in UNKNOWN_ANSWERS else "reported"
+    plain = value.replace("’", "'").casefold().strip(". \n\t")
+    return "not_known" if plain in UNKNOWN_ANSWERS or _NOT_KNOWN_START.fullmatch(plain) else "reported"
 
 
 EVENT_DATE_FOLLOWUP_PREFIX = "When did this reported event happen: "

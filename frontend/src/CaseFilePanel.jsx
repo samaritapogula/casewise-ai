@@ -5,12 +5,6 @@ const EXTRA_FIELDS = [
   ['user_role', 'Your role', 'e.g. Tenant, Customer, Employee'],
   ['key_event', 'Key event', 'Describe the central event'],
 ];
-const SUBTYPE_OPTIONS = {
-  property: [['rental_deposit','Rental deposit'],['eviction','Possession / eviction'],['repairs','Repairs'],['ownership','Ownership / title']],
-  consumer: [['refund','Refund dispute'],['defective_product','Defective product'],['delivery','Delivery issue'],['service','Service complaint']],
-  employment: [['unpaid_salary','Unpaid salary'],['final_settlement','Final settlement'],['contract_terms','Employment terms']],
-  contract: [['unpaid_invoice','Unpaid invoice'],['breach','Contract performance'],['advance','Advance payment']],
-};
 
 function LabelValue({label,children}) {
   return <div className="casefield"><strong>{label}</strong><div>{children}</div></div>;
@@ -76,7 +70,7 @@ export default function CaseFilePanel({
       <label>Specific dispute subtype
         <select value={corrections.subtype ?? file.subtype.code ?? ''} onChange={e=>onCorrection('subtype',e.target.value)}>
           <option value="">Not specified</option>
-          {(SUBTYPE_OPTIONS[file.category] || []).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+          {file.subtype_options.map(([id,label])=><option key={id} value={id}>{label}</option>)}
         </select>
       </label>
       {EXTRA_FIELDS.map(([key,label,hint])=><label key={key}>{label}<input maxLength={500} value={corrections[key] ?? file.facts[key]?.value ?? ''} placeholder={hint} onChange={e=>onCorrection(key,e.target.value)}/></label>)}

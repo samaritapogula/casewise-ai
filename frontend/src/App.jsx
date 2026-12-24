@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { health, post, saveFile } from './api';
 import { createContinuousSpeech } from './continuousSpeech';
 import CaseFilePanel from './CaseFilePanel';
 import LegalPlanPanel from './LegalPlanPanel';
@@ -11,7 +12,6 @@ import {
 } from 'lucide-react';
 
 const MAX_MESSAGES = 60; // Same limit as Request.messages in backend/main.py.
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const options = [
   { value: 'auto', label: 'Auto-detect' },
   { value: 'property', label: 'Property & rental' },
@@ -57,6 +57,8 @@ function LawyerWarning({ analysis }) {
     <strong>See a lawyer first</strong><p>{analysis.safety_flags[0]}</p>
   </div></div>;
 }
+
+const ScopeNote = ({ analysis }) => analysis?.scope_note && !analysis.needs_lawyer ? <p className="scope-note">{analysis.scope_note}</p> : null;
 
 export default function App() {
   const [category, setCategory] = useState('auto');
@@ -116,6 +118,8 @@ export default function App() {
   const [planReviewed, setPlanReviewed] = useState(false);
   const [planExporting, setPlanExporting] = useState(false);
   const [planError, setPlanError] = useState('');
+  const session = useRef(new AbortController()); // Reset aborts it, so late answers from the old case are dropped.
+  const editsSeen = useRef(0); // Messages the server had read when it last sent the case file.
   const caseId = useRef('CW-' + Math.random().toString(36).slice(2, 11).toUpperCase());
   const sentMessages = messages.filter(m => m.role === 'user');
   const aiSuggestion = analysis?.summary?.ai_extracted_case || null;
@@ -137,6 +141,7 @@ export default function App() {
       context_overrides: contextCorrections,
       timeline_edits: caseTimelineEdits,
       evidence_edits: caseEvidenceEdits,
+      edits_seen: editsSeen.current,
       asked_fields: askedFields,
       resolved_issues: resolvedIssues,
       story_override: storyTouched ? caseStory : '',
@@ -156,24 +161,24 @@ export default function App() {
     setArgumentOutline(null);
   }
 
+  const send = (path, body, fallback, as) => post(path, body, { fallback, as, signal: session.current.signal });
+
   async function saveCaseEdits() {
     if (!sentMessages.length || busy) return;
     setBusy(true);
     setCaseError('');
     try {
-      const result = await fetch(API_BASE + '/api/case-file', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(casePayload()),
+      const file = await send('/api/case-file', casePayload(), 'Could not update the case file.');
+      const plan = await send('/api/legal-plan', casePayload(), '').catch(() => null);
+      setAnalysis(current => {
+        if (!current) return current;
+        const danger = file.risk_flag !== 'none' && !current.needs_lawyer;
+        return { ...current, case_file: file, legal_plan: plan || current.legal_plan, ...(danger && {
+          needs_lawyer: true,
+          safety_flags: ['Your changes mention something urgent or possibly criminal. Speak to a qualified local lawyer promptly.', ...current.safety_flags],
+        }) };
       });
-      const data = await result.json();
-      if (!result.ok) throw new Error(data.detail || 'Could not update the case file.');
-      const followup = await fetch(API_BASE + '/api/legal-plan', {
-        method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify(casePayload()),
-      });
-      const updatedPlan = followup.ok ? await followup.json() : null;
-      setAnalysis(current => current ? {...current, case_file:data, legal_plan:updatedPlan || current.legal_plan} : current);
-    } catch (err) { setCaseError(err.message || 'Could not update the case file.'); }
+    } catch (err) { setCaseError(err.message); }
     finally { setBusy(false); }
   }
 
@@ -181,36 +186,20 @@ export default function App() {
     if (!sentMessages.length || busy) return;
     setBusy(true); setPlanError('');
     try {
-      const response = await fetch(API_BASE + '/api/legal-plan', {
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(casePayload()),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Unable to refresh legal guidance.');
-      setAnalysis(current=>current?{...current,legal_plan:data}:current);
-    } catch(err) {setPlanError(err.message || 'Unable to refresh legal guidance.');}
-    finally {setBusy(false);}
+      const plan = await send('/api/legal-plan', casePayload(), 'Unable to refresh legal guidance.');
+      setAnalysis(current => current ? { ...current, legal_plan: plan } : current);
+    } catch (err) { setPlanError(err.message); }
+    finally { setBusy(false); }
   }
 
   async function downloadLegalPlan() {
     if (!sentMessages.length || !planReviewed || planExporting) return;
-    setPlanExporting(true);setPlanError('');
+    setPlanExporting(true); setPlanError('');
     try {
-      const response=await fetch(API_BASE+'/api/legal-plan/export',{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(casePayload(messages,{plan_reviewed:true})),
-      });
-      if (!response.ok) {
-        const data=await response.json();
-        throw new Error(data.detail || 'Could not generate action plan PDF.');
-      }
-      const blob=await response.blob();
-      const url=URL.createObjectURL(blob);
-      const a=document.createElement('a');
-      a.href=url;a.download='CaseWise-AI-Action-Plan.pdf';a.click();
-      setTimeout(()=>URL.revokeObjectURL(url),1500);
-    } catch(err) {setPlanError(err.message || 'Could not generate action plan PDF.');}
-    finally {setPlanExporting(false);}
+      saveFile(await send('/api/legal-plan/export', casePayload(messages, { plan_reviewed: true }),
+        'Could not generate action plan PDF.', 'blob'), 'CaseWise-AI-Action-Plan.pdf');
+    } catch (err) { setPlanError(err.message); }
+    finally { setPlanExporting(false); }
   }
 
   async function exportCase(format) {
@@ -218,28 +207,14 @@ export default function App() {
     setCaseExportBusy(true);
     setCaseError('');
     try {
-      const res = await fetch(API_BASE + '/api/case-export', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(casePayload(messages, {story_override:caseStory, reviewed:true, export_format:format})),
-      });
-      if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.detail || 'Could not export the case file.');
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = 'CaseWise-Case-File.' + format;
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-    } catch (err) { setCaseError(err.message || 'Could not export the case file.'); }
+      saveFile(await send('/api/case-export', casePayload(messages, { story_override: caseStory, reviewed: true, export_format: format }),
+        'Could not export the case file.', 'blob'), 'CaseWise-Case-File.' + format);
+    } catch (err) { setCaseError(err.message); }
     finally { setCaseExportBusy(false); }
   }
 
-
   useEffect(() => {
-    fetch(`${API_BASE}/api/health`).then(r => r.ok ? r.json() : Promise.reject()).then(setApiStatus).catch(() => setApiStatus({ status: 'offline' }));
+    health().then(setApiStatus).catch(() => setApiStatus({ status: 'offline' }));
   }, []);
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages, busy]);
   useEffect(() => () => { speechRef.current?.cancel(); }, []);
@@ -270,22 +245,23 @@ export default function App() {
 
   async function callAnalyze(next, addReply = true, formProfile = profile, formCategory = category) {
     setBusy(true); setError('');
+    const seen = editsSeen.current;
+    const added = rows => rows.filter(row => row.source_message >= seen);
     try {
-      const response = await fetch(`${API_BASE}/api/analyze`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(casePayload(next, { category:formCategory, profile:formProfile, reviewed:false })),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Analysis request failed.');
+      const data = await send('/api/analyze', casePayload(next, { category: formCategory, profile: formProfile, reviewed: false }), 'Analysis request failed.');
+      const file = data.case_file;
       setAnalysis(data);
-      if (!storyTouched) setCaseStory(data.case_file?.narrative?.text || '');
+      editsSeen.current = next.length;
+      setCaseTimelineEdits(rows => rows && [...rows, ...added(file.timeline)]);
+      setCaseEvidenceEdits(rows => rows && [...rows, ...added(file.evidence)]);
+      setCaseStory(story => !storyTouched || story === caseStory ? file.narrative.text : story);
       if (addReply) {
         setMessages([...next, { role: 'assistant', content: data.assistant_message }]);
-        const asked = data.case_file?.next_question?.field;
+        const asked = file.next_question.field;
         if (asked) setAskedFields(fields => fields.includes(asked) ? fields : [...fields, asked]);
       }
       return true;
-    } catch (e) { setError(e.message || 'Could not connect to the backend.'); return false; }
+    } catch (e) { setError(e.message); return false; }
     finally { setBusy(false); }
   }
 
@@ -347,25 +323,19 @@ export default function App() {
     if (!sentMessages.length || argumentBusy || analysis?.needs_lawyer) return;
     setArgumentBusy(true); setArgumentError('');
     try {
-      const response=await fetch(`${API_BASE}/api/argument-outline`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(casePayload(messages))});
-      const data=await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Could not build the argument outline.');
-      setArgumentOutline(data);
-    } catch(e) {setArgumentError(e.message || 'Argument outline unavailable.');}
+      setArgumentOutline(await send('/api/argument-outline', casePayload(), 'Could not build the argument outline.'));
+    } catch(e) {setArgumentError(e.message);}
     finally {setArgumentBusy(false);}
   }
   async function practice() {
     if (!sentMessages.length || analysis?.needs_lawyer || argument.trim().length < 10 || practicing) return;
     setPracticing(true); setPracticeError(''); setPracticeResult(null);
     try {
-      const res = await fetch(`${API_BASE}/api/practice`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages, category, profile, argument, ai_suggestion: aiSuggestion }) });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.detail || 'Argument practice failed.');
-      setPracticeResult(result);
-    } catch (e) { setPracticeError(e.message || 'Argument practice failed.'); }
+      setPracticeResult(await send('/api/practice', { messages, category, profile, argument, ai_suggestion: aiSuggestion }, 'Argument practice failed.'));
+    } catch (e) { setPracticeError(e.message); }
     finally { setPracticing(false); }
   }
-  function onSend(event) {
+  async function onSend(event) {
     event?.preventDefault();
     const value = input.trim();
     if (!value || busy) return;
@@ -379,9 +349,14 @@ export default function App() {
     setArgumentOutline(null);
     setMessages(next);
     setInput('');
-    callAnalyze(next);
+    if (!await callAnalyze(next)) { // Not sent: put the message back so it can be sent again.
+      setMessages(messages);
+      setInput(typed => typed || value);
+    }
   }
   function reset() {
+    session.current.abort(); session.current = new AbortController(); editsSeen.current = 0;
+    [setBusy, setPracticing, setArgumentBusy, setCaseExportBusy, setPlanExporting, setPreviewBusy].forEach(stop => stop(false));
     setMessages(initialMessages); setInput(''); setAnalysis(null); setProfile(emptyProfile);
     setDocumentGuidance(null); setDraftPreviewEdited(false); setArgumentOutline(null); setGuidanceError(''); setArgumentError('');
     setCategory('auto'); setError(''); setOpenSection(''); setReviewOpen(false); setDraftConfirmed(false);
@@ -415,30 +390,20 @@ export default function App() {
     if (!reviewOpen) return;
     setGuidanceBusy(true); setGuidanceError('');
     try {
-      const resp=await fetch(`${API_BASE}/api/document-intelligence`,{
-        method:'POST',headers:{'Content-Type':'application/json'},signal,
-        body:JSON.stringify(casePayload(messages, {document_type:documentType,
-          profile:{...draftProfile,facts_narrative:draftFacts},story_override:draftFacts,reviewed:draftConfirmed}))});
-      const data=await resp.json();
-      if (!resp.ok) throw new Error(data.detail || 'Could not refresh readiness.');
-      if (!signal?.aborted) setDocumentGuidance(data);
-    } catch(e) {if (!signal?.aborted) setGuidanceError(e.message || 'Could not refresh readiness.');}
-    finally {if (!signal?.aborted) setGuidanceBusy(false);}
+      setDocumentGuidance(await post('/api/document-intelligence', casePayload(messages, {document_type:documentType,
+        profile:{...draftProfile,facts_narrative:draftFacts},story_override:draftFacts,reviewed:draftConfirmed}),
+        {fallback:'Could not refresh readiness.', signal}));
+    } catch(e) {setGuidanceError(e.message);}
+    finally {setGuidanceBusy(false);}
   }
   async function previewDraft() {
     if (!sentMessages.length || previewBusy || downloading || analysis?.needs_lawyer || !draftConfirmed || draftMissing.length || !draftFacts.trim()) return;
     setPreviewBusy(true); setReviewError('');
     try {
-      const response = await fetch(`${API_BASE}/api/draft-preview`, {
-        method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ messages, category, ai_suggestion: aiSuggestion,
-          profile: {...draftProfile, facts_narrative:draftFacts},
-          confirmed:true, document_type:documentType }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.detail || 'Could not preview this draft.');
-      setDraftPreview(result.draft || ''); setDraftPreviewEdited(false);
-    } catch(err) { setReviewError(err.message || 'Could not preview this draft.'); }
+      const { draft } = await send('/api/draft-preview', { messages, category, ai_suggestion: aiSuggestion,
+        profile: {...draftProfile, facts_narrative:draftFacts}, confirmed:true, document_type:documentType }, 'Could not preview this draft.');
+      setDraftPreview(draft); setDraftPreviewEdited(false);
+    } catch(err) { setReviewError(err.message); }
     finally { setPreviewBusy(false); }
   }
 
@@ -446,27 +411,13 @@ export default function App() {
     if (!sentMessages.length || downloading || analysis?.needs_lawyer || !draftConfirmed || draftMissing.length || !draftFacts.trim() || !draftPreview.trim()) return;
     setDownloading(true); setError(''); setReviewError('');
     try {
-      const safeProfile = { ...draftProfile, facts_narrative: draftFacts };
-      const response = await fetch(`${API_BASE}/api/draft`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, category, ai_suggestion: aiSuggestion, profile: safeProfile, confirmed: true, document_type: documentType,
-          edited_draft: draftPreviewEdited ? draftPreview : '' }),
-      });
-      if (!response.ok) {
-        const details = await response.json();
-        throw new Error(details.detail || 'Could not generate draft.');
-      }
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = `CaseWise-AI-${documentType}-draft.pdf`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      saveFile(await send('/api/draft', { messages, category, ai_suggestion: aiSuggestion, profile: { ...draftProfile, facts_narrative: draftFacts },
+        confirmed: true, document_type: documentType, edited_draft: draftPreviewEdited ? draftPreview : '' }, 'Could not generate draft.', 'blob'),
+        `CaseWise-AI-${documentType}-draft.pdf`);
       setProfile(draftProfile);
       setReviewOpen(false);
       await callAnalyze(messages, false, draftProfile, category);
-    } catch (e) { setReviewError(e.message || 'PDF download failed.'); }
+    } catch (e) { setReviewError(e.message); }
     finally { setDownloading(false); }
   }
 
@@ -511,6 +462,7 @@ export default function App() {
         <div className="chat-stream" aria-live="polite">
           {messages.map((m,i) => <div className={`chat-message ${m.role}`} key={i}><span className="sr-only">{m.role === 'assistant' ? 'CaseWise AI:' : 'You:'}</span><p>{m.content}</p></div>)}
           {busy && <div className="chat-message assistant"><p className="loading-text"><LoaderCircle size={16} className="spin"/> Reviewing the facts...</p></div>}
+          {!busy && <ScopeNote analysis={analysis}/>}
           {messages.length === 1 && <div className="samples"><span>Or try an example</span><div className="sample-list">{sampleCases.map(s => <button type="button" key={s.label} onClick={() => { setInput(s.text); textarea.current?.focus(); }}>{s.label}</button>)}</div></div>}
           <div ref={bottom}/>
         </div>
@@ -531,6 +483,7 @@ export default function App() {
           <button type="button" disabled={busy} aria-label={listening ? 'Stop microphone' : 'Start voice input'} aria-pressed={listening} title={listening ? 'Stop recording and review transcription' : 'Start continuous dictation in English'} onClick={toggleVoice} className={`voice-button ${listening ? 'recording' : ''}`}>{listening ? <MicOff size={20}/> : <Mic size={20}/>}</button>
           <button type="submit" aria-label="Send" disabled={!input.trim() || busy || listening} className="send-button"><Send size={18}/><span>Send</span></button>
         </form>
+        {apiStatus?.llm_configured && <p className="privacy-note">Messages go to Google's AI, and people at Google may read them. Leave out names and private details.{!started && " You can add names later in the letter form, which isn't sent to Google."}</p>}
         <p className="footnote">Not legal advice. CaseWise AI is a demonstration tool for India, not a lawyer: check advice and deadlines with a professional. Your browser's speech provider may process audio; nothing is sent until you press Send.</p>
       </section>
       <aside className={`case-panel ${caseOpen ? 'open' : ''}`} aria-label="Your case file">
@@ -539,6 +492,7 @@ export default function App() {
           {!file ? <div className="empty-overview"><h2>Your case file</h2><p>Describe what happened in the chat. Your facts, what's missing and your next step will appear here.</p></div> : <>
             <div className="case-title"><h2>{file.subtype.code ? file.subtype.label : file.category_label}</h2><span>{factCount}</span></div>
             <LawyerWarning analysis={analysis}/>
+            <ScopeNote analysis={analysis}/>
             {!analysis.needs_lawyer && <div className="next-step">
               <h3>Your next step</h3>
               <p>{stillAsking ? file.next_question.text : 'Your basic facts are in. Check them, then prepare a letter.'}</p>

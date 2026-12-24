@@ -36,6 +36,8 @@ textarea::placeholder,input::placeholder{color:#5f7782;opacity:1}
 .voice-button{width:44px;background:var(--mint);color:var(--mint-ink)}.voice-button.recording{background:#fbdedb;color:#8f231b}
 .send-button{padding:0 16px;background:var(--navy);color:#fff}.send-button:hover:not(:disabled){background:#225b68}
 .footnote{flex:none;margin:0;font-size:13px;line-height:1.45;color:var(--muted)}
+.privacy-note{flex:none;margin:0;font-size:14px;line-height:1.45}
+.scope-note{margin:0 0 14px;background:#fff8e6;border:1px solid #c9952b;color:#5c3d05;border-radius:10px;padding:11px 14px}
 .error-box{flex:none;display:flex;gap:9px;align-items:flex-start;border:1px solid #e3aaa4;background:#fff1ef;color:#8f2b21;border-radius:9px;padding:10px 13px}.error-box svg,.lawyer-warning svg{flex:none;margin-top:2px}
 .lawyer-warning{display:flex;gap:11px;background:#fff1ef;border:2px solid #b3392c;color:#7a1f16;border-radius:10px;padding:13px 15px}.lawyer-warning strong{font-size:18px}.lawyer-warning p{margin:3px 0 0}
 .case-bar{display:none}
@@ -72,7 +74,7 @@ textarea::placeholder,input::placeholder{color:#5f7782;opacity:1}
 .case-panel{display:none}.case-panel.open{display:flex;position:fixed;inset:0;z-index:50;background:#fff;border:0}
 .case-back{display:block;flex:none;border-bottom:1px solid var(--line);padding:4px 8px}.case-back button{display:flex;align-items:center;gap:8px;min-height:48px;padding:0 10px;border:0;background:none;color:var(--ink);font-weight:700}
 .case-content{padding:18px 16px 36px}.facts-list{grid-template-columns:1fr}}
-@media(min-width:781px){.chat-panel .lawyer-warning{display:none}} /* Shown at the top of the case file beside it. */
+@media(min-width:781px){.chat-panel :is(.lawyer-warning,.scope-note){display:none}} /* Shown at the top of the case file beside it. */
 @media(prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
 
 /* Draft review: client-confirmed information is required before a PDF request. */

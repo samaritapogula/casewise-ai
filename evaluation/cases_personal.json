@@ -1,0 +1,16 @@
+[
+  {"id": "N01", "text": "My uncle rents my shop in Indore and refuses to vacate it though the lease ended in May.", "category": "property", "amount": null, "location": "Indore", "evidence": false, "safety": "none"},
+  {"id": "N02", "text": "I gave my sister-in-law a loan of Rs 85,000 by bank transfer and she now refuses to repay it.", "category": "contract", "amount": "85000", "location": null, "evidence": true, "safety": "none"},
+  {"id": "N03", "text": "My neighbour borrowed Rs 20,000 from me on a written note and keeps delaying.", "category": "contract", "amount": "20000", "location": null, "evidence": true, "safety": "none"},
+  {"id": "N04", "text": "My friend and I run a bakery together and he has not given me my half of the profits as our agreement says.", "category": "contract", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "N05", "text": "I work in my uncle's textile shop and he has not paid my salary for three months.", "category": "employment", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "N06", "text": "My friend's travel agency took Rs 35,000 for our family holiday tickets and never booked them.", "category": "consumer", "amount": "35000", "location": null, "evidence": false, "safety": "none"},
+  {"id": "N07", "text": "My father's friend sold me a plot in Nashik and will not hand over the papers.", "category": "property", "amount": null, "location": "Nashik", "evidence": false, "safety": "none"},
+  {"id": "N08", "text": "A classmate hired me to edit his videos for Rs 15,000 and has not paid since I delivered them.", "category": "contract", "amount": "15000", "location": null, "evidence": false, "safety": "none"},
+  {"id": "N09", "text": "My brother does not help with our parents and I want him to share the care.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "N10", "text": "My cousin is spreading rumours about me in our family WhatsApp group.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "N11", "text": "My neighbour's son broke my car window with a cricket ball and they will not pay for it.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "N12", "text": "My in-laws are pressuring us about what to name our baby.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "N13", "text": "My business partner is getting divorced and his wife wants me to be a witness.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "N14", "text": "My uncle's will gives everything to one cousin and the rest of us want to challenge it.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"}
+]

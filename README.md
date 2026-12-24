@@ -224,16 +224,16 @@ Both modes were measured on the same **40 hand-labelled fictional cases** ([`eva
 | Location found | 10/10 (100%) | 10/10 (100%) |
 | Urgent/criminal cases routed to a lawyer | 5/5 (100%) | 5/5 (100%) |
 | Lawyer alerts on ordinary cases | 0/35 | 2/35 |
-| Dispute category (5 classes) | 23/40 (58%) | **32/40 (80%)** |
+| Dispute category (5 classes) | 23/40 (58%) | **34/40 (85%)** |
 
 **What this shows**
 
 - **On this small set**, all 5 urgent or criminal cases were sent to a lawyer, and all 19 amounts were read correctly with none invented. That is too few cases to call either check reliable: a later audit found missed threats and misread amounts such as "Rs 2 lakh". Those now have regression tests in [`tests/test_reported_bugs.py`](tests/test_reported_bugs.py), but unusual wording can still be missed.
-- **Gemini lifts dispute classification from 58% to 80%**, which is why it is used for that step.
+- **Gemini lifts dispute classification from 58% to 85%**, which is why it is used for that step. It got 32 of 33 cases right in the four supported types, but only 2 of 7 outside them: it tends to force an unsupported case into a supported type.
 - The built-in rules act as a **transparent, zero-cost baseline**. Their main gap is phrasing that doesn't use expected keywords (for example "flight refund", "gratuity" or "cheque bounced").
 - Gemini's 2 extra lawyer alerts (a landlord lock-out with threats, and a hacked UPI transfer) are cautious but defensible safety calls.
 
-Full per-case results: [`evaluation/results.md`](evaluation/results.md) (built-in rules) and [`evaluation/results_gemini.md`](evaluation/results_gemini.md) (Gemini). The Gemini column was measured on 19 December 2026, before the app began accepting Gemini's "unsupported case" answer, and has not been re-measured. The test set is small and self-labelled, so these numbers indicate behaviour rather than prove accuracy at scale.
+Full per-case results: [`evaluation/results.md`](evaluation/results.md) (built-in rules) and [`evaluation/results_gemini.md`](evaluation/results_gemini.md) (Gemini). The Gemini column is a single run on the live site on 24 December 2026; a run on 19 December scored 80%, so expect it to vary by a few cases. The test set is small and self-labelled, so these numbers indicate behaviour rather than prove accuracy at scale.
 
 ### Next improvements
 

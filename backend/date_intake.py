@@ -11,16 +11,17 @@ from typing import Any
 
 _MONTH = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|"
-    r"Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|"
+    r"Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sept?(?:ember)?|"
     r"Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
 )
+_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
 FULL_DATE = re.compile(
-    rf"\b(?:\d{{1,2}}\s+{_MONTH},?\s+20\d{{2}}|"
-    rf"{_MONTH}\s+\d{{1,2}},?\s+20\d{{2}}|"
-    r"20\d{2}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]20\d{2})\b", re.I,
+    rf"\b(?:{_DAY}\s+(?:of\s+)?{_MONTH},?\s+20\d{{2}}|"
+    rf"{_MONTH}\s+{_DAY},?\s+20\d{{2}}|"
+    r"20\d{2}-\d{2}-\d{2}|\d{1,2}([/.-])\d{1,2}\1(?:20)?\d{2})\b", re.I,
 )
 PARTIAL_DATE = re.compile(
-    rf"\b(?:\d{{1,2}}\s+{_MONTH}|{_MONTH}\s+\d{{1,2}})\b", re.I,
+    rf"\b(?:{_DAY}\s+(?:of\s+)?{_MONTH}|{_MONTH}\s+{_DAY})\b", re.I,
 )
 RELATIVE_DATE = re.compile(
     r"\b(?:yesterday|today|last month|last week|two weeks ago|three days ago|recently)\b", re.I,
@@ -71,10 +72,17 @@ def event_action_labels(text: str) -> set[str]:
     return _actions(text)
 
 
-def _normalize_full(value: str) -> str:
-    value = re.sub(r",\s*", " ", value.strip())
+def _plain(value: str) -> str:
+    """Reduce '5th of Sept' and '5.3.26' to spellings strptime knows."""
+    value = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b(?:\s+of\b)?", "", value.strip(), flags=re.I)
+    value = re.sub(r"(?<=\d)[/.](?=\d)", "-", value)
+    return re.sub(r"\bsept\b", "Sep", value, flags=re.I)
+
+
+def normalize_full(value: str) -> str:
+    value = re.sub(r",\s*", " ", _plain(value))
     for fmt in ("%d %B %Y", "%B %d %Y", "%d %b %Y", "%b %d %Y",
-                "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+                "%Y-%m-%d", "%d-%m-%Y", "%d-%m-%y"):
         try:
             parsed = datetime.strptime(value.title(), fmt)
             return f"{parsed.day} {parsed.strftime('%B %Y')}"
@@ -84,7 +92,7 @@ def _normalize_full(value: str) -> str:
 
 
 def _normalize_partial(value: str) -> str:
-    value = value.strip()
+    value = _plain(value)
     for fmt in ("%d %B", "%B %d", "%d %b", "%b %d"):
         try:
             parsed = datetime.strptime(value.title(), fmt)
@@ -106,7 +114,7 @@ def reported_date_mentions(text: str) -> list[dict[str, str | int]]:
         for m in pattern.finditer(text):
             if any(a < m.end() and m.start() < b for a, b in occupied):
                 continue
-            normalized = (_normalize_full(m.group()) if kind == "full"
+            normalized = (normalize_full(m.group()) if kind == "full"
                           else _normalize_partial(m.group()) if kind == "partial"
                           else m.group())
             if not normalized:
@@ -121,7 +129,7 @@ def _clause(text: str, position: int) -> str:
     """Look at the clause containing the date, not a separate later action."""
     # An 'and' between two acts is a boundary. A date before that boundary
     # does not date the subsequent act by default.
-    spans = list(re.finditer(r"\b(?:and|but|however|then)\b|[;.!?]", text, re.I))
+    spans = list(re.finditer(r"\b(?:and|but|however|then)\b|[;!?]|\.(?!\d)", text, re.I))
     left = max((m.end() for m in spans if m.end() <= position), default=0)
     right = min((m.start() for m in spans if m.start() >= position), default=len(text))
     return text[left:right].strip()
@@ -140,7 +148,7 @@ def assess_event_date_reply(
     prev = previous or {}
     if re.fullmatch(r"20\d{2}", value) and prev.get("status") == "partial_year":
         partial = prev.get("candidate", "")
-        full = _normalize_full(partial + " " + value)
+        full = normalize_full(partial + " " + value)
         if full:
             return {"status": "accepted", "value": full, "candidate": full}
 

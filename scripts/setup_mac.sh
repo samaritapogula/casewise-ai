@@ -24,10 +24,10 @@ fi
 
 echo "Setting up Python environment..."
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements-dev.txt
 
 echo "Installing React frontend dependencies..."
-(cd frontend && npm install)
+(cd frontend && npm ci)
 
 if [[ ! -f .env ]]; then
   cp .env.example .env

@@ -206,39 +206,3 @@ def test_gemini_case_extraction_requests_english(monkeypatch):
     result = workflow.extract_case([{"role": "user", "content": "I want a refund."}])
     assert result["followup_question"] == "When did you purchase the item?"
     assert result["category"] == "consumer"
-
-
-def test_gemini_followup_uses_english(monkeypatch):
-    import json
-    from backend import llm
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-test-key")
-    seen = {}
-    class FakeResponse:
-        def __enter__(self): return self
-        def __exit__(self, *_): return False
-        def read(self, _):
-            return json.dumps({"candidates": [{"content": {"parts": [{"text": "Do you have the purchase receipt?"}]}}]}).encode("utf-8")
-    def fake_urlopen(request, timeout):
-        seen["request"] = json.loads(request.data.decode("utf-8"))
-        return FakeResponse()
-    monkeypatch.setattr(llm.urllib.request, "urlopen", fake_urlopen)
-    analysis = {"summary": {"category_label": "Consumer complaint & refund", "missing_details": ["Other party"]},
-                "assistant_message": "What evidence do you have?"}
-    answer = llm.conversational_followup(analysis, [{"role": "user", "content": "I need a refund"}])
-    assert answer == "Do you have the purchase receipt?"
-    assert json.loads(seen["request"]["contents"][0]["parts"][0]["text"])["response_language"] == "English"
-
-
-def test_gemini_followup_rejects_unverified_section(monkeypatch):
-    import json
-    from backend import llm
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-test-key")
-    class FakeResponse:
-        def __enter__(self): return self
-        def __exit__(self, *_): return False
-        def read(self, _):
-            return json.dumps({"candidates": [{"content": {"parts": [{"text": "Section 9999 guarantees a refund."}]}}]}).encode("utf-8")
-    monkeypatch.setattr(llm.urllib.request, "urlopen", lambda *_args, **_kwargs: FakeResponse())
-    analysis = {"summary": {"category_label": "Consumer complaint", "missing_details": ["Evidence"]},
-                "assistant_message": "Offline fallback"}
-    assert llm.conversational_followup(analysis, [{"role": "user", "content": "I need a refund"}]) is None

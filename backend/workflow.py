@@ -52,7 +52,8 @@ def _gemini_json(instruction: str, payload: dict, max_tokens: int = 800) -> dict
 
 def extract_case(messages: list[dict]) -> dict | None:
     """Propose a reviewable English case file from user statements only."""
-    texts = [str(m.get("content", ""))[:1600] for m in messages if m.get("role") == "user"][-8:]
+    texts = [str(m.get("content", ""))[:1600] for m in messages if m.get("role") == "user"]
+    texts = texts[:1] + texts[1:][-7:]  # The first message holds the dispute itself; always send it.
     if not texts:
         return None
     response = _gemini_json(
@@ -74,7 +75,7 @@ def extract_case(messages: list[dict]) -> dict | None:
     if not response:
         return None
     category = response.get("category")
-    category = category if category in CATEGORIES else "other"
+    category = category if category in CATEGORIES else None  # None: keep the rule-based category.
     def bounded(s, limit=500):
         return str(s or "")[:limit].strip()
     timeline = []

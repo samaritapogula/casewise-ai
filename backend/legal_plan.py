@@ -11,52 +11,7 @@ from typing import Any
 
 from .adaptive_planning import build_adaptive_plan
 from .case_policy import get_regional_source_ids
-
-SOURCE_REVIEWED = "2026-11-09"
-SOURCES = {
-    "nalsa": {
-        "id": "nalsa", "kind": "legal_aid",
-        "title": "NALSA — Free legal aid and eligibility",
-        "url": "https://nalsa.gov.in/legal-aid/",
-        "relevance": "Official information on legal aid, applications and finding legal-services offices.",
-    },
-    "consumer_law": {
-        "id": "consumer_law", "kind": "statute",
-        "title": "Consumer Protection Act, 2019 — Department of Consumer Affairs",
-        "url": "https://consumeraffairs.gov.in/pages/consumer-protection-acts",
-        "relevance": "Official publication and rules; whether a transaction qualifies needs fact-specific checking.",
-    },
-    "nch": {
-        "id": "nch", "kind": "complaint_channel",
-        "title": "National Consumer Helpline — official portal",
-        "url": "https://consumerhelpline.gov.in/public/contact",
-        "relevance": "Consumer grievance support at the pre-litigation stage; it is not a court judgment.",
-    },
-    "ejagriti": {
-        "id": "ejagriti", "kind": "filing_channel",
-        "title": "e-Jagriti — Consumer Commission platform",
-        "url": "https://e-jagriti.gov.in/",
-        "relevance": "Official consumer complaint filing/tracking; verify commission jurisdiction and procedure.",
-    },
-    "contract_law": {
-        "id": "contract_law", "kind": "statute",
-        "title": "Indian Contract Act, 1872 — India Code",
-        "url": "https://www.indiacode.nic.in/handle/123456789/2187?col=123456789%2F1362",
-        "relevance": "Official statute reference; contractual remedies turn on agreement and facts.",
-    },
-    "up_tenancy": {
-        "id": "up_tenancy", "kind": "state_statute",
-        "title": "Uttar Pradesh Regulation of Urban Premises Tenancy Act, 2021 — India Code",
-        "url": "https://www.indiacode.nic.in/handle/123456789/21157",
-        "relevance": "Possible state tenancy reference only for qualifying urban premises in UP; coverage must be checked.",
-    },
-    "labour": {
-        "id": "labour", "kind": "information_channel",
-        "title": "Chief Labour Commissioner — Online Services",
-        "url": "https://clc.gov.in/clc/online-services",
-        "relevance": "Official guidance on labour online services, including SAMADHAN; claims and worker status require checking.",
-    },
-}
+from .knowledge import SOURCES, VERIFIED_ON
 
 CATEGORY_GUIDANCE = {
     "consumer": {
@@ -169,7 +124,7 @@ def build_legal_plan(case: dict, *, completed_actions: dict[str, bool] | None = 
     for source_id in get_regional_source_ids(category, _fact(case, "location")):
         if source_id in SOURCES and source_id not in source_ids:
             source_ids.append(source_id)
-    sources = [{**SOURCES[key], "reviewed_on": SOURCE_REVIEWED,
+    sources = [{**SOURCES[key], "relevance": SOURCES[key]["description"], "reviewed_on": VERIFIED_ON,
                 "verification": "Official page checked manually; current applicability not established."}
                for key in source_ids]
     statutes = [{"source_id": key, "title": SOURCES[key]["title"],
@@ -254,7 +209,7 @@ def build_legal_plan(case: dict, *, completed_actions: dict[str, bool] | None = 
         "case_focus": adaptive["case_focus"],
         "context_questions": adaptive["context_questions"],
         "document_recommendations": adaptive["document_recommendations"],
-        "source_reviewed_on": SOURCE_REVIEWED,
+        "source_reviewed_on": VERIFIED_ON,
         "source_status": "Official source URLs manually reviewed 9 November 2026; not checked live per request. Law and coverage may change.",
         "sources": sources,
         "statute_references": statutes,

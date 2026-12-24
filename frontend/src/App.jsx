@@ -12,6 +12,7 @@ import {
   UserRound, Wallet, Building2, House, Menu, X, Mic, MicOff, MessageSquareText,
 } from 'lucide-react';
 
+const MAX_MESSAGES = 60; // Same limit as Request.messages in backend/main.py.
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const options = [
   { value: 'auto', label: 'Auto-detect', icon: Sparkles },
@@ -98,27 +99,14 @@ export default function App() {
   const [planError, setPlanError] = useState('');
   const caseId = useRef('CW-' + Math.random().toString(36).slice(2, 11).toUpperCase());
   const sentMessages = messages.filter(m => m.role === 'user');
+  const aiSuggestion = analysis?.summary?.ai_extracted_case || null;
   useEffect(() => { setDraftPreview(''); setDraftPreviewEdited(false); }, [draftProfile, draftFacts, documentType]);
+  // Not on every edit: each check counts against the visitor's requests per minute.
   useEffect(() => {
-    if (!reviewOpen || !sentMessages.length) return undefined;
     const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      setGuidanceBusy(true); setGuidanceError('');
-      try {
-        const resp = await fetch(`${API_BASE}/api/document-intelligence`, {
-          method:'POST', headers:{'Content-Type':'application/json'}, signal:controller.signal,
-          body:JSON.stringify(casePayload(messages, {document_type:documentType,
-            profile:{...draftProfile, facts_narrative:draftFacts},
-            story_override:draftFacts, reviewed:draftConfirmed})),
-        });
-        const data=await resp.json();
-        if (!resp.ok) throw new Error(data.detail || 'Readiness check unavailable.');
-        if (!controller.signal.aborted) setDocumentGuidance(data);
-      } catch(err) {if (!controller.signal.aborted) setGuidanceError(err.message || 'Readiness check unavailable.');}
-      finally {if (!controller.signal.aborted) setGuidanceBusy(false);}
-    }, 350);
-    return () => {clearTimeout(timer);controller.abort();};
-  }, [reviewOpen, documentType, draftProfile, draftFacts, messages, category, draftConfirmed]);
+    refreshDocumentGuidance(controller.signal);
+    return () => controller.abort();
+  }, [reviewOpen, documentType, draftConfirmed]);
 
   function casePayload(nextMessages = messages, other = {}) {
     return {
@@ -134,7 +122,7 @@ export default function App() {
       resolved_issues: resolvedIssues,
       story_override: storyTouched ? caseStory : '',
       reviewed: caseReviewed,
-      ai_suggestion: analysis?.summary?.ai_extracted_case || null,
+      ai_suggestion: aiSuggestion,
       completed_actions: completedActions,
       plan_reviewed: planReviewed,
       ...other,
@@ -326,7 +314,7 @@ export default function App() {
     if (!sentMessages.length || analysis?.needs_lawyer || argument.trim().length < 10 || practicing) return;
     setPracticing(true); setError(''); setPracticeResult(null);
     try {
-      const res = await fetch(`${API_BASE}/api/practice`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages, category, profile, argument }) });
+      const res = await fetch(`${API_BASE}/api/practice`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages, category, profile, argument, ai_suggestion: aiSuggestion }) });
       const result = await res.json();
       if (!res.ok) throw new Error(result.detail || 'Argument practice failed.');
       setPracticeResult(result);
@@ -337,6 +325,10 @@ export default function App() {
     event?.preventDefault();
     const value = input.trim();
     if (!value || busy) return;
+    if (messages.length + 2 > MAX_MESSAGES) { // This message and its reply must both fit.
+      setError('This conversation has reached its length limit. You can still edit and export your case, or press Reset to start a new one.');
+      return;
+    }
     const next = [...messages, { role: 'user', content: value }];
     setCaseReviewed(false);
     setPlanReviewed(false);
@@ -378,19 +370,19 @@ export default function App() {
   const essentialFields = ['counterparty', 'location', 'event_date', 'desired_resolution'];
   const draftMissing = essentialFields.filter(key => !draftProfile[key]?.trim());
 
-  async function refreshDocumentGuidance() {
+  async function refreshDocumentGuidance(signal) {
     if (!reviewOpen) return;
     setGuidanceBusy(true); setGuidanceError('');
     try {
       const resp=await fetch(`${API_BASE}/api/document-intelligence`,{
-        method:'POST',headers:{'Content-Type':'application/json'},
+        method:'POST',headers:{'Content-Type':'application/json'},signal,
         body:JSON.stringify(casePayload(messages, {document_type:documentType,
           profile:{...draftProfile,facts_narrative:draftFacts},story_override:draftFacts,reviewed:draftConfirmed}))});
       const data=await resp.json();
       if (!resp.ok) throw new Error(data.detail || 'Could not refresh readiness.');
-      setDocumentGuidance(data);
-    } catch(e) {setGuidanceError(e.message || 'Could not refresh readiness.');}
-    finally {setGuidanceBusy(false);}
+      if (!signal?.aborted) setDocumentGuidance(data);
+    } catch(e) {if (!signal?.aborted) setGuidanceError(e.message || 'Could not refresh readiness.');}
+    finally {if (!signal?.aborted) setGuidanceBusy(false);}
   }
   async function previewDraft() {
     if (!sentMessages.length || previewBusy || downloading || analysis?.needs_lawyer || !draftConfirmed || draftMissing.length || !draftFacts.trim()) return;
@@ -398,7 +390,7 @@ export default function App() {
     try {
       const response = await fetch(`${API_BASE}/api/draft-preview`, {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ messages, category,
+        body: JSON.stringify({ messages, category, ai_suggestion: aiSuggestion,
           profile: {...draftProfile, facts_narrative:draftFacts},
           confirmed:true, document_type:documentType }),
       });
@@ -416,7 +408,7 @@ export default function App() {
       const safeProfile = { ...draftProfile, facts_narrative: draftFacts };
       const response = await fetch(`${API_BASE}/api/draft`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, category, profile: safeProfile, confirmed: true, document_type: documentType,
+        body: JSON.stringify({ messages, category, ai_suggestion: aiSuggestion, profile: safeProfile, confirmed: true, document_type: documentType,
           edited_draft: draftPreviewEdited ? draftPreview : '' }),
       });
       if (!response.ok) {
@@ -535,7 +527,7 @@ export default function App() {
         <div className="review-top"><div><span className="panel-topline">BEFORE YOU DOWNLOAD</span><h2 id="review-heading">Review your document draft</h2><p>Information suggested by the chat may be incomplete. Correct any facts below. This is an editable draft, not a formal notice or official filing.</p></div><button type="button" className="review-close" aria-label="Close review" onClick={() => setReviewOpen(false)} disabled={downloading}><X size={19}/></button></div>
         <div className="review-body">
           <label className="review-label">Choose document type<select className="doc-type-select" value={documentType} onChange={e=>{setDocumentType(e.target.value);setDraftConfirmed(false)}}>{documentTypes.map(d=><option key={d.value} value={d.value}>{d.label}</option>)}</select><small>All options create a draft for review, never an official filing. Notice and reply drafts need legal review.</small></label>
-          <label className="review-label">Your factual account (editable)<textarea rows={5} maxLength={1200} value={draftFacts} onChange={e => { setDraftFacts(e.target.value); setDraftConfirmed(false); }}/><small>PDF drafts are currently in English. Check any AI-suggested narrative, remove questions or unverified claims, and confirm wording before downloading.</small></label>
+          <label className="review-label">Your factual account (editable)<textarea rows={5} maxLength={4000} value={draftFacts} onChange={e => { setDraftFacts(e.target.value); setDraftConfirmed(false); }}/><small>PDF drafts are currently in English. Check any AI-suggested narrative, remove questions or unverified claims, and confirm wording before downloading.</small></label>
           <div className="review-grid">{fieldConfig.map(([key,label,hint]) => <label className="review-label" key={key}>{label}{essentialFields.includes(key) && <span className="field-required"> Required</span>}<input value={draftProfile[key] || ''} maxLength={250} placeholder={hint} onChange={e => { setDraftProfile(p => ({ ...p, [key]: e.target.value })); setDraftConfirmed(false); }}/></label>)}</div>
           <div className="review-grid">
             <label className="review-label">Intended recipient / authority (optional)<input value={draftProfile.recipient_name || ''} maxLength={180} placeholder={documentType === 'complaint' || documentType === 'application' ? 'e.g. relevant office or organization' : 'e.g. person or business'} onChange={e => {setDraftProfile(p=>({...p,recipient_name:e.target.value}));setDraftConfirmed(false);}}/><small>For complaints and applications, verify the appropriate office before submitting. Leave blank for a placeholder.</small></label>
@@ -543,7 +535,7 @@ export default function App() {
           </div>
           <DocumentExtraFields type={documentType} values={draftProfile}
             onChange={(key,value)=>{setDraftProfile(prev=>({...prev,[key]:value}));setDraftConfirmed(false);}}/>
-          <Phase4Guidance guidance={documentGuidance} loading={guidanceBusy} error={guidanceError} onRefresh={refreshDocumentGuidance}/>
+          <Phase4Guidance guidance={documentGuidance} loading={guidanceBusy} error={guidanceError} onRefresh={()=>refreshDocumentGuidance()}/>
           {draftMissing.length > 0 && <p className="review-alert"><ShieldAlert size={16}/> Complete {draftMissing.map(key => fieldConfig.find(([k]) => k === key)?.[1]).join(', ')} before generating. If a date is genuinely unknown, write “Not known” rather than guessing.</p>}
           <label className="review-confirm"><input type="checkbox" checked={draftConfirmed} onChange={e => setDraftConfirmed(e.target.checked)}/> <span>I have reviewed the narrative and confirmed the details I supplied. I understand this is a preliminary draft, not an official filing, and must be checked before use.</span></label>
           {draftPreview && <section className="draft-preview-panel" aria-label="Generated draft preview">

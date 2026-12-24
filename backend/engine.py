@@ -5,16 +5,38 @@ LLM may improve *conversation wording*, not add unverified legal authorities.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import re
 from typing import Any
 from .knowledge import CATEGORIES, SOURCES, VERIFIED_ON, ALLOWED_CATEGORIES
 from .intake_extraction import extract_counterparty, extract_location
 
+_PEOPLE = r"(?:me|us|him|her|my\s+(?:family|wife|husband|son|daughter|child(?:ren)?|kids?|mother|father|parents|brother|sister))"
+_SOON = r"(?:today|tonight|tomorrow)"
+_COURT_OR_EVICTION = r"(?:court|hearing|deadline|evict\w*|vacate|thr(?:ow|own|owing)\s+(?:me|us)\s+out)"
+# shortcut: phrase lists miss unusual wording; Gemini's risk_flag is the second check when it is configured.
 CRIMINAL_PATTERNS = (
-    r"\b(murder|rape|kidnapp(?:ed|ing)?|sexual assault|arrested|police custody|bail application|fir registered)\b",
+    r"\b(murder|rape|kidnapp(?:ed|ing)?|arrest(?:ed)?|police custody|bail application|fir|molest\w*|dowry|domestic violence)\b",
+    r"\bsexual(?:ly)?\s+(?:assault|harass|abus)\w*",
+    r"\bthreat\w*\b[^.!?\n]{0,40}\b(?:kill|hurt|harm|beat|attack|shoot|stab|acid|burn)\b",
+    rf"\b(?:kill|beat|beats|beaten|beating|hit|hits|hitting|slapp?(?:ed|s)?|punch(?:ed|es)?|attack(?:ed|s)?|stab(?:bed)?)\s+{_PEOPLE}\b"
+    r"(?!\s+(?:hard\b|with\s+(?:\w+\s+){0,2}(?:fee|charge|bill|cost)))",
+    rf"\b(?:will|would|going to|wants? to|tried to)\s+(?:hurt|harm)\s+{_PEOPLE}\b",
 )
-URGENT_PATTERN = re.compile(r"\b(hearing tomorrow|court tomorrow|eviction tomorrow|evict(?:ing|ed)? today|deadline today|served a summons|court summons|immediate threat|physically threaten(?:ed|ing)?|violence|suicid(?:e|al))\b", re.I)
-AMOUNT_PATTERN = re.compile(r"(?:(?:₹|rs\.?|inr)\s*)([\d,]+(?:\.\d{1,2})?)", re.I)
+URGENT_PATTERN = re.compile(
+    r"\b(hearing tomorrow|court tomorrow|eviction tomorrow|evict(?:ing|ed)? today|deadline today|served a summons|summons|summoned|immediate threat|physically threaten(?:ed|ing)?|violence|suicid(?:e|al)|kill myself|end my life)\b"
+    rf"|\b{_COURT_OR_EVICTION}\b[^.!?\n]{{0,40}}\b{_SOON}\b|\b{_SOON}\b[^.!?\n]{{0,40}}\b{_COURT_OR_EVICTION}\b"
+    r"|\blocked\s+(?:me|us)\s+out\b(?!\s+of\s+(?:\w+\s+){0,3}(?:account|app|email|phone|laptop|system)s?\b)", re.I)
+_NUMBER = r"\d+(?:,\d+)*(?:\.\d+)?"
+_UNIT = r"(?:crores?|cr|lakhs?|lacs?|l|thousand|k)\b"
+# A figure, then optional smaller parts: "2 lakh 50 thousand", "2 lakh 50,000".
+_MONEY = rf"{_NUMBER}(?:\s*{_UNIT}(?:\s+(?:and\s+)?(?:{_NUMBER}\s*{_UNIT}|\d{{1,2}},\d{{3}}\b))*)?"
+_AMOUNT = re.compile(
+    rf"(?:₹|(?<![a-z])(?:rs\.?|inr|rupees))\s*({_MONEY})"
+    rf"|(?<![\d,.])({_MONEY})\s*(?:/-|(?:rupees|rs|inr)\b(?!\.?\s*\d))", re.I)
+_BARE_AMOUNT = re.compile(rf"(?:(?:about|around|approx(?:imately|\.)?|it is|it's|only)\s+)*({_MONEY})(?:\s+only)?\.?", re.I)
+_UNIT_VALUES = {"c": 10_000_000, "l": 100_000, "t": 1000, "k": 1000}
+STORY_LIMIT = 4000  # Longest account kept, previewed and exported; main.py and the text boxes use the same limit.
 STATE_HINT = re.compile(r"\b(?:in|at|from)\s+(Kanpur|Delhi|Mumbai|Maharashtra|Karnataka|Bengaluru|Bangalore|Chennai|Tamil Nadu|Hyderabad|Telangana|Pune|Lucknow|Uttar Pradesh|Kolkata|West Bengal|Gujarat|Rajasthan|Kerala|Punjab|Bihar|Odisha|Haryana|Goa)\b", re.I)
 EVIDENCE_MARKERS = ("receipt", "invoice", "screenshot", "email", "messages", "whatsapp", "agreement", "contract", "payslip", "bank transfer", "bank statement", "photo", "notice")
 PROFILE_FIELDS = ("location", "counterparty", "amount", "event_date", "evidence", "desired_resolution")
@@ -26,6 +48,27 @@ PROFILE_LABELS = {
 
 def clean(value: Any, cap: int = 600) -> str:
     return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(value or "")).strip()[:cap]
+
+
+def find_amounts(text: str, *, answer: bool = False) -> list[str]:
+    """Rupee amounts in the text. With answer=True, a reply that is only a number also counts."""
+    figures = [m.group(1) or m.group(2) for m in _AMOUNT.finditer(text)]
+    if not figures and answer and (bare := _BARE_AMOUNT.fullmatch(text.strip())):
+        figures = [bare.group(1)]
+    amounts = []
+    for figure in figures:
+        if re.search(_UNIT, figure, re.I):
+            parts = re.findall(rf"({_NUMBER})\s*({_UNIT})?", figure, re.I)
+            total = int(sum(Decimal(n.replace(",", "")) * _UNIT_VALUES.get(unit[:1].lower(), 1) for n, unit in parts))
+            figure = re.sub(r"(?<=\d)(?=(?:\d\d)+\d$)", ",", str(total))  # Indian grouping: 2,50,000
+        amounts.append("₹" + figure)
+    return amounts
+
+
+def choose_category(category: str, ai: dict | None) -> str:
+    """The user's own choice wins; on auto-detect, use Gemini's category when there is one."""
+    suggested = (ai or {}).get("category")
+    return suggested if category == "auto" and suggested in ALLOWED_CATEGORIES else category
 
 
 def select_category(text: str, category: str = "auto") -> str:
@@ -42,9 +85,7 @@ def profile_from_messages(messages: list[dict[str, str]], profile: dict[str, Any
     result = {k: clean((profile or {}).get(k), 250) for k in PROFILE_FIELDS}
     user_text = "\n".join(clean(m.get("content"), 2000) for m in messages if m.get("role") == "user")
     if not result["amount"]:
-        match = AMOUNT_PATTERN.search(user_text)
-        if match:
-            result["amount"] = "₹" + match.group(1)
+        result["amount"] = next(iter(find_amounts(user_text)), "")
     if not result["counterparty"]:
         result["counterparty"] = extract_counterparty(
             [clean(m.get("content"), 2000) for m in messages if m.get("role") == "user"],
@@ -130,6 +171,17 @@ def analyze(messages: list[dict[str, str]], profile: dict[str, Any] | None = Non
 
 
 
+_QUESTION_START = re.compile(
+    r"(?:what|how|why|who|which|can|could|should|would|will|do|does|did|is|are|am|(?:when|where)\s+(?:can|could|should|will|do|does|did|is|are))\b", re.I)
+# The question begins at "what/how/why" or at a verb placed before its subject ("can he", "is it").
+_FACT_THEN_QUESTION = re.compile(
+    r"(.+?)[,;:\s]+(?:(?:and|so|but)\s+)?(?:what|how|why|(?:can|could|should|would|will|do|does|did|is|are|am)\s+"
+    r"(?:i|we|he|she|they|you|it|this|that|there|the|my))\b[^,;:]*\?$", re.I)
+_REQUEST_TO_APP = re.compile(
+    r"(?:(?:so|and|now)\s+)?(?:what (?:should|can|do) i\b|how (?:should|can|do) i\b|can you\b|could you\b|"
+    r"please (?:draft|generate|write|help|tell|advise)\b|help me\b|tell me what to do\b|thank(?:s| you)(?! to\b))", re.I)
+
+
 def draft_narrative(messages: list[dict[str, str]]) -> str:
     """Keep only user-reported statements, not questions addressed to the chatbot.
 
@@ -144,20 +196,17 @@ def draft_narrative(messages: list[dict[str, str]]) -> str:
         # Protect common currency abbreviations from sentence splitting.
         raw = re.sub(r"\bRs\.\s*(?=\d)", "INR ", raw, flags=re.I)
         for part in re.split(r"(?<=[.!?])\s+|\n+", raw):
-            clause = clean(re.sub(r"\s+", " ", part), 350)
-            if not clause or clause.endswith("?"):
-                continue
-            if re.match(r"^(?:what|how|why|where|when|who|can|could|should|would|do|does|is|are|please|help|thanks|thank you)\b", clause, re.I):
-                continue
-            if re.search(r"\b(?:what should I do|please (?:draft|generate|write)|can you help|tell me what to do)\b", clause, re.I):
+            clause = clean(re.sub(r"\s+", " ", part), 2000)
+            if clause.endswith("?"):
+                # "He kept my deposit, what can I do?" still reports a fact before the question.
+                fact = _FACT_THEN_QUESTION.match(clause)
+                clause = fact.group(1) if fact and not _QUESTION_START.match(clause) else ""
+            # Dictation has no full stops, so a long "please help my landlord ..." also holds the facts.
+            if not clause or (len(clause) < 90 and _REQUEST_TO_APP.match(clause)):
                 continue
             if clause not in sentences:
                 sentences.append(clause)
-            if sum(len(x) for x in sentences) > 1000:
-                break
-        if sum(len(x) for x in sentences) > 1000:
-            break
-    return " ".join(sentences)[:1200].strip()
+    return " ".join(sentences)[:STORY_LIMIT].strip()
 
 
 
@@ -208,8 +257,8 @@ def make_draft(messages: list[dict[str, str]], profile: dict[str, Any] | None = 
     if missing:
         raise ValueError("Please complete these details before generating a PDF: " + ", ".join(missing))
 
-    narrative = clean(provided.get("facts_narrative"), 1400) or draft_narrative(messages)
-    narrative = draft_narrative([{"role": "user", "content": narrative}])
+    # Text the user has reviewed is used as written; only unreviewed chat is filtered.
+    narrative = clean(provided.get("facts_narrative"), STORY_LIMIT) or draft_narrative(messages)
     if not narrative:
         raise ValueError("Please enter at least one factual statement about the dispute (not just a question).")
 

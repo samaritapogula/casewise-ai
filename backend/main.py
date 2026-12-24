@@ -19,9 +19,9 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 
-from .engine import analyze, make_draft
+from .engine import STORY_LIMIT, analyze, choose_category, make_draft
 from .knowledge import SOURCES, VERIFIED_ON
-from .llm import conversational_followup, is_configured
+from .llm import is_configured
 from .workflow import extract_case, practice_argument
 from .case_builder import build_case
 from .case_export import case_as_json, case_as_pdf
@@ -34,7 +34,8 @@ origins = [origin.strip() for origin in os.getenv("CASEWISE_ALLOWED_ORIGINS", "h
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
 RATE_LIMIT_PER_MIN = int(os.getenv("CASEWISE_RATE_LIMIT_PER_MIN", "20"))
-# shortcut: in-memory per process; entries are dropped once idle but not bounded by IP count.
+MAX_BODY_BYTES = 1_000_000
+# shortcut: in-memory per process; use Redis if running several instances.
 _recent_posts: dict[str, deque] = defaultdict(deque)
 
 
@@ -42,8 +43,13 @@ _recent_posts: dict[str, deque] = defaultdict(deque)
 async def limit_api_posts(request, call_next):
     """Allow each visitor RATE_LIMIT_PER_MIN API POSTs per minute; reply 429 beyond that."""
     if request.method == "POST" and request.url.path.startswith("/api/"):
-        forwarded = request.headers.get("x-forwarded-for", "")
-        visitor = forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+        # shortcut: trusts Content-Length; count the stream instead if chunked uploads are ever abused.
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > MAX_BODY_BYTES:
+            return JSONResponse({"detail": "This request is too large. Please shorten your text."}, status_code=413)
+        # Cloudflare (in front of Render) sets cf-connecting-ip itself; visitors can fake x-forwarded-for.
+        address = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "").split(",")[0]
+        visitor = address.strip() or (request.client.host if request.client else "unknown")
         now = time.monotonic()
         hits = _recent_posts[visitor]
         while hits and now - hits[0] > 60:
@@ -51,7 +57,7 @@ async def limit_api_posts(request, call_next):
         if len(hits) >= RATE_LIMIT_PER_MIN:
             return JSONResponse({"detail": "Too many requests. Please wait a minute and try again."}, status_code=429, headers={"Retry-After": "60"})
         hits.append(now)
-        for ip in [ip for ip, q in _recent_posts.items() if not q]:
+        for ip in [ip for ip, q in _recent_posts.items() if now - q[-1] > 60]:
             del _recent_posts[ip]
     return await call_next(request)
 
@@ -62,7 +68,7 @@ class Message(BaseModel):
 
 
 class Request(BaseModel):
-    messages: list[Message] = Field(min_length=1, max_length=25)
+    messages: list[Message] = Field(min_length=1, max_length=60)  # App.jsx stops the chat at the same number.
     category: str = "auto"
     profile: dict[str, str] = Field(default_factory=dict)
     language: str = Field(default="en", pattern="^en$")  # English-only interface; old non-English client requests are rejected.
@@ -73,9 +79,9 @@ class Request(BaseModel):
     context_overrides: dict[str, str] = Field(default_factory=dict, max_length=12)
     timeline_edits: list[dict[str, Any]] | None = Field(default=None, max_length=14)
     evidence_edits: list[dict[str, Any]] | None = Field(default=None, max_length=18)
-    asked_fields: list[str] = Field(default_factory=list, max_length=16)
+    asked_fields: list[str] = Field(default_factory=list, max_length=60)
     resolved_issues: list[str] = Field(default_factory=list, max_length=16)
-    story_override: str = Field(default="", max_length=1400)
+    story_override: str = Field(default="", max_length=STORY_LIMIT)
     reviewed: bool = False
     ai_suggestion: dict[str, Any] | None = None
     export_format: str = Field(default="pdf", pattern="^(pdf|json)$")
@@ -90,6 +96,16 @@ class PracticeRequest(Request):
 
 def as_dict(request: Request) -> list[dict]:
     return [message.model_dump() for message in request.messages]
+
+
+def flagged_by_ai(request: Request) -> bool:
+    """True once Gemini has marked this conversation urgent or criminal; the browser sends the flag back."""
+    return (request.ai_suggestion or {}).get("risk_flag") in ("urgent", "criminal")
+
+
+def refuse_flagged_case(request: Request) -> None:
+    if flagged_by_ai(request):
+        raise ValueError("This feature is disabled for potentially urgent or criminal matters; seek a qualified lawyer.")
 
 
 @app.get("/api/health")
@@ -122,27 +138,16 @@ def analyze_case(request: Request):
     try:
         preliminary = analyze(as_dict(request), request.profile, request.category)
         proposed = extract_case(as_dict(request)) if is_configured() and not preliminary["needs_lawyer"] else None
-        chosen = request.category
-        if chosen == "auto" and proposed and proposed.get("category") not in ("other", None):
-            chosen = proposed["category"]
-        data = analyze(as_dict(request), request.profile, chosen)
+        if flagged_by_ai(request) and proposed and proposed.get("risk_flag") not in ("urgent", "criminal"):
+            proposed["risk_flag"] = request.ai_suggestion["risk_flag"]  # A warning stays until the chat is reset.
+        proposed = proposed or request.ai_suggestion  # Keep the last suggestion when a Gemini call fails.
+        data = analyze(as_dict(request), request.profile, choose_category(request.category, proposed))
         data["summary"]["ai_extracted_case"] = proposed
         if proposed and proposed.get("risk_flag") in ("urgent", "criminal"):
             data["needs_lawyer"] = True
             data["next_steps"] = ["Consult a qualified local lawyer promptly and preserve relevant dates, documents and notices."]
             data["safety_flags"].insert(0, "Potential urgent/criminal issue flagged by AI; this prototype cannot assess it. Seek professional advice.")
-        case = build_case(
-            as_dict(request), request.profile, chosen, proposed,
-            case_overrides=request.case_overrides,
-            context_overrides=request.context_overrides,
-            timeline_edits=request.timeline_edits,
-            evidence_edits=request.evidence_edits,
-            asked_fields=request.asked_fields,
-            resolved_issues=request.resolved_issues,
-            story_override=request.story_override,
-            reviewed=request.reviewed,
-            case_id=request.case_id,
-        )
+        case = build_case_from_request(request, proposed)
         data["case_file"] = case
         data["legal_plan"] = build_legal_plan(case, completed_actions=request.completed_actions)
         data["language"] = "en"
@@ -231,7 +236,8 @@ def argument_outline(request: Request):
 @app.post("/api/practice")
 def rehearse(request: PracticeRequest):
     try:
-        data = analyze(as_dict(request), request.profile, request.category)
+        refuse_flagged_case(request)
+        data = analyze(as_dict(request), request.profile, choose_category(request.category, request.ai_suggestion))
         return practice_argument(data, request.argument)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -245,8 +251,9 @@ def preview_draft(request: Request):
     remains informational and does not send or file any communication.
     """
     try:
+        refuse_flagged_case(request)
         draft_text = make_draft(
-            as_dict(request), request.profile, request.category,
+            as_dict(request), request.profile, choose_category(request.category, request.ai_suggestion),
             confirmed=request.confirmed, document_type=request.document_type,
         )
     except ValueError as exc:
@@ -265,7 +272,8 @@ def preview_draft(request: Request):
 @app.post("/api/draft")
 def make_pdf(request: Request):
     try:
-        draft_text = make_draft(as_dict(request), request.profile, request.category, confirmed=request.confirmed, document_type=request.document_type)
+        refuse_flagged_case(request)
+        draft_text = make_draft(as_dict(request), request.profile, choose_category(request.category, request.ai_suggestion), confirmed=request.confirmed, document_type=request.document_type)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if request.edited_draft.strip():

@@ -11,9 +11,9 @@ from difflib import SequenceMatcher
 from datetime import datetime
 from typing import Any
 
-from .engine import AMOUNT_PATTERN, clean, analyze, draft_narrative
+from .engine import STORY_LIMIT, find_amounts, choose_category, clean, analyze, draft_narrative
 from .evidence_recognition import extract_evidence
-from .date_intake import reported_date_mentions, assess_event_date_reply, date_clarification_question, event_action_labels
+from .date_intake import FULL_DATE, RELATIVE_DATE, normalize_full, reported_date_mentions, assess_event_date_reply, date_clarification_question, event_action_labels
 from .case_enrichment import (build_context, explicit_unknown_fields, structured_facts_summary,
                               event_kind, match_primary_question, EVENT_DATE_FOLLOWUP_PREFIX)
 from .case_policy import get_case_policy
@@ -65,22 +65,6 @@ SUBTYPES = {
         ("advance", "Advance payment", r"advance|deposit"),
     ],
 }
-DATE_RE = re.compile(
-    r"\b(?:\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+20\d{2}|20\d{2}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]20\d{2})\b",
-    re.I,
-)
-RELATIVE_DATE_RE = re.compile(r"\b(?:yesterday|today|last month|last week|two weeks ago|three days ago|recently)\b", re.I)
-EVIDENCE_TERMS = (
-    ("invoice", r"\binvoices?\b"),
-    ("receipt", r"\breceipts?\b"),
-    ("agreement", r"\b(?:agreements?|rent agreements?|contracts?)\b"),
-    ("payment record", r"\b(?:bank transfer|payment proof|bank statements?|transaction record)\b"),
-    ("messages", r"\b(?:whatsapp|messages?|texts?|chats?)\b"),
-    ("email", r"\bemails?\b"),
-    ("photograph", r"\b(?:photos?|pictures?|photographs?)\b"),
-    ("notice", r"\bnotices?\b"),
-    ("payslip", r"\bpayslips?\b"),
-)
 UNKNOWN = ("", "unknown", "not known", "not sure", "unsure", "n/a?", "pending", "none given")
 
 
@@ -104,14 +88,8 @@ def _message_refs(messages: list[dict], term: str) -> list[dict]:
 
 
 def _date_sort(value: str) -> str | None:
-    if not value:
-        return None
-    for fmt in ("%d %B %Y", "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
-        try:
-            return datetime.strptime(value.strip().title(), fmt).strftime("%Y-%m-%d")
-        except ValueError:
-            continue
-    return None
+    full = normalize_full(value)
+    return datetime.strptime(full, "%d %B %Y").strftime("%Y-%m-%d") if full else None
 
 
 def _subtype(category: str, text: str, override: str = "") -> dict:
@@ -281,7 +259,7 @@ def _evidence(messages: list[dict], edits: list[dict] | None) -> list[dict]:
 def _issues(messages: list[dict], values: dict, resolved: set[str],
             timeline: list[dict] | None = None) -> list[dict]:
     text = "\n".join(_value(m.get("content"), 2000) for m in messages if m.get("role") == "user")
-    amounts = sorted(set(m.group(1).replace(",", "") for m in AMOUNT_PATTERN.finditer(text)))
+    amounts = sorted(set(a.strip("₹").replace(",", "") for a in find_amounts(text)))
     issues = []
     if len(amounts) > 1:
         issues.append({
@@ -293,7 +271,8 @@ def _issues(messages: list[dict], values: dict, resolved: set[str],
         })
     elif amounts and _present(values.get("amount", "")):
         try:
-            corrected = re.sub(r"[^0-9.]", "", values["amount"])
+            edited = next(iter(find_amounts(values["amount"], answer=True)), values["amount"])
+            corrected = re.sub(r"[^0-9.]", "", edited)
             if corrected and float(corrected) != float(amounts[0]):
                 issues.append({
                     "id": "amount_edited",
@@ -313,7 +292,7 @@ def _issues(messages: list[dict], values: dict, resolved: set[str],
             if _date_sort(first["date"]) == _date_sort(second["date"]):
                 continue
             def identity(row):
-                event_text = DATE_RE.sub(" ", row["event"]).casefold()
+                event_text = FULL_DATE.sub(" ", row["event"]).casefold()
                 event_text = re.sub(r"[^a-z0-9 ]", " ", event_text)
                 event_text = re.sub(r"\b(?:on|at|the|a|an)\b", " ", event_text)
                 return re.sub(r"\s+", " ", event_text).strip()
@@ -366,9 +345,7 @@ def build_case(
     case_id: str = "",
 ) -> dict:
     """Rebuild a case on each call. Corrections win over suggestions; nothing persists."""
-    ai_category = (ai or {}).get("category")
-    effective_category = ai_category if category == "auto" and ai_category in SUBTYPES else category
-    original = analyze(messages, profile, effective_category)
+    original = analyze(messages, profile, choose_category(category, ai))
     chosen = original["summary"]["category"]
     text = "\n".join(_value(m.get("content"), 2000) for m in messages if m.get("role") == "user")
     base = original["profile_used"]
@@ -457,8 +434,8 @@ def build_case(
                     fields[matching] = date_review["value"]
         elif response.strip().lower() not in ("yes", "no", "okay", "ok"):
             if matching == "amount":
-                detected = AMOUNT_PATTERN.search(response)
-                fields[matching] = "₹" + detected.group(1) if detected else response if response.strip().lower() in ("not applicable", "n/a") else ""
+                detected = find_amounts(response, answer=True)
+                fields[matching] = detected[0] if detected else response if response.strip().lower() in ("not applicable", "n/a") else ""
             elif matching == "counterparty":
                 fields[matching] = response if len(response.split()) <= 12 else ""
             elif matching in ("location", "desired_resolution", "user_role", "evidence", "key_event"):
@@ -526,7 +503,7 @@ def build_case(
         "counterparty": _present(fields["counterparty"]),
         "location": _present(fields["location"]),
         "key_event": _present(fields["key_event"]),
-        "event_date": bool(_date_sort(fields["event_date"])) or bool(RELATIVE_DATE_RE.search(fields["event_date"])),
+        "event_date": bool(_date_sort(fields["event_date"])) or bool(RELATIVE_DATE.search(fields["event_date"])),
         "amount": _present(fields["amount"]) or fields["amount"].strip().lower() in ("not applicable", "n/a"),
         "evidence": bool(evidence) or _present(fields["evidence"]) or fields["evidence"].strip().lower() in ("none available", "no evidence"),
         "desired_resolution": _present(fields["desired_resolution"]),
@@ -561,7 +538,7 @@ def build_case(
     if next_field == "event_date" and central_event:
         # Ask about the actual disputed event instead of silently equating
         # an earlier purchase, payment or failure date with its date.
-        description = DATE_RE.sub("", _value(central_event, 160)).strip(" ,.;:")
+        description = FULL_DATE.sub("", _value(central_event, 160)).strip(" ,.;:")
         question = (date_clarification_question(description, date_review)
                     if date_review and date_review["status"] != "accepted"
                     else EVENT_DATE_FOLLOWUP_PREFIX + description
@@ -588,8 +565,8 @@ def build_case(
     # Prefer user statements over LLM rewriting. A short answer to a
     # category-specific prompt (e.g. "no terms provided") must never become
     # a spurious sentence in every drafted letter.
-    grounded_story = _value(draft_narrative(narrative_messages), 1400)
-    story = _value(story_override, 1400) or grounded_story or _value((ai or {}).get("story_english"), 1400)
+    grounded_story = draft_narrative(narrative_messages)
+    story = _value(story_override, STORY_LIMIT) or grounded_story or _value((ai or {}).get("story_english"), 1400)
     if not story:
         story = "A factual account has not yet been provided."
     story_status = "user_edited" if story_override.strip() else "reported" if grounded_story else "ai_suggested"

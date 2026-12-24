@@ -105,7 +105,7 @@ export default function CaseFilePanel({
     <div className="case-edit-card">
       <h3>Editable factual summary</h3>
       <p>Only user-confirmed text should be included in final documents. AI-generated wording is a suggestion, not an established fact.</p>
-      <textarea rows={7} maxLength={1400} value={story} onChange={e=>onStory(e.target.value)} placeholder="Describe the dispute in your own words."/>
+      <textarea rows={7} maxLength={4000} value={story} onChange={e=>onStory(e.target.value)} placeholder="Describe the dispute in your own words."/>
     </div>
     <div className="case-edit-card">
       <h3>Possible inconsistencies & missing information</h3>

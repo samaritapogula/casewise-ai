@@ -85,10 +85,10 @@ casewise-ai/
 ├── backend/           FastAPI, case processing, legal plan and PDF generation
 ├── tests/             Backend functional and safety tests
 ├── scripts/           Local setup and startup scripts
-├── outputs/           Synthetic test artifacts
 ├── Dockerfile         Combined production application
 ├── render.yaml        Render deployment configuration
-└── requirements.txt   Python dependencies
+├── requirements.txt       Python dependencies for the app
+└── requirements-dev.txt   The same, plus test tools
 ```
 
 ## Run locally
@@ -198,8 +198,10 @@ curl -X POST http://localhost:8000/api/analyze \
 Run the backend and frontend checks from the repository root:
 
 ```bash
+pip install -r requirements-dev.txt
 python -m pytest -q
 cd frontend
+npm ci
 npm test
 npm run build
 ```
@@ -226,12 +228,12 @@ Both modes were measured on the same **40 hand-labelled fictional cases** ([`eva
 
 **What this shows**
 
-- **Safety routing and fact extraction are fully reliable in both modes**: every urgent or criminal case is sent to a lawyer, and no amount is ever invented.
+- **On this small set**, all 5 urgent or criminal cases were sent to a lawyer, and all 19 amounts were read correctly with none invented. That is too few cases to call either check reliable: a later audit found missed threats and misread amounts such as "Rs 2 lakh". Those now have regression tests in [`tests/test_reported_bugs.py`](tests/test_reported_bugs.py), but unusual wording can still be missed.
 - **Gemini lifts dispute classification from 58% to 80%**, which is why it is used for that step.
 - The built-in rules act as a **transparent, zero-cost baseline**. Their main gap is phrasing that doesn't use expected keywords (for example "flight refund", "gratuity" or "cheque bounced").
 - Gemini's 2 extra lawyer alerts (a landlord lock-out with threats, and a hacked UPI transfer) are cautious but defensible safety calls.
 
-Full per-case results: [`evaluation/results.md`](evaluation/results.md) (built-in rules) and [`evaluation/results_gemini.md`](evaluation/results_gemini.md) (Gemini). The test set is small and self-labelled, so these numbers indicate behaviour rather than prove accuracy at scale.
+Full per-case results: [`evaluation/results.md`](evaluation/results.md) (built-in rules) and [`evaluation/results_gemini.md`](evaluation/results_gemini.md) (Gemini). The Gemini column was measured on 19 December 2026, before the app began accepting Gemini's "unsupported case" answer, and has not been re-measured. The test set is small and self-labelled, so these numbers indicate behaviour rather than prove accuracy at scale.
 
 ### Next improvements
 

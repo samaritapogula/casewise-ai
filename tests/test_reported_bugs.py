@@ -250,3 +250,12 @@ def test_unusable_gemini_category_falls_back_to_the_rules(monkeypatch):
     monkeypatch.setattr(workflow, "_gemini_json",
                         lambda *args, **kwargs: {"category": "nonsense", "story_english": "The user reports."})
     assert workflow.extract_case([user("My landlord kept my deposit.")])["category"] is None
+
+
+def test_gemini_is_told_what_each_category_means(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(workflow, "_gemini_json",
+                        lambda instruction, payload, max_tokens=800: seen.update(text=instruction))
+    workflow.extract_case([user("My landlord kept my deposit.")])
+    assert all(f"{category}: " in seen["text"] for category in workflow.CATEGORIES)
+    assert "friend, relative or business partner" in seen["text"]  # They were all sorted as "other" once.

@@ -220,22 +220,22 @@ Both modes were measured on the same **40 hand-labelled fictional cases** ([`eva
 
 | Check | Built-in rules (fallback) | With Gemini (live site) |
 | --- | --- | --- |
-| Amount extracted exactly | 21/21 (100%), 0 invented | 19/19 (100%), 0 invented |
+| Amount extracted exactly | 21/21 (100%), 0 invented | 21/21 (100%), 0 invented |
 | Location found | 10/10 (100%) | 10/10 (100%) |
 | Urgent/criminal cases routed to a lawyer | 5/5 (100%) | 5/5 (100%) |
-| Lawyer alerts on ordinary cases | 0/35 | 2/35 |
+| Lawyer alerts on ordinary cases | 0/35 | 4/35 |
 | Dispute category (5 classes) | 23/40 (58%) | **36/40 (90%)** |
 
 **What this shows**
 
-- **On this small set**, all 5 urgent or criminal cases were sent to a lawyer, and every labelled amount was read correctly with none invented. ("20k" and "14k" were only labelled once the app learned to read them, so the two columns differ.) That is too few cases to call either check reliable: a later audit found missed threats and misread amounts such as "Rs 2 lakh". Those now have regression tests in [`tests/test_reported_bugs.py`](tests/test_reported_bugs.py) and [`tests/test_second_audit.py`](tests/test_second_audit.py), but unusual wording can still be missed.
-- **Gemini lifts dispute classification from 58% to 90%**, which is why it is used for that step. It got 31 of 33 cases right in the four supported types and 5 of 7 outside them. Before it was told what each category means, it got only 2 of those 7.
-- **34 extra cases, run locally with Gemini**, check that boundary: 20 out-of-scope or borderline ones ([`cases_scope.json`](evaluation/cases_scope.json)) and 14 about friends and family ([`cases_personal.json`](evaluation/cases_personal.json)). It got all 34 right, against 22 before. Only the 14 were never used to adjust the wording (14 of 14, against 11).
+- **On this small set**, all 5 urgent or criminal cases were sent to a lawyer, and every labelled amount was read correctly with none invented. ("20k" and "14k" were only labelled once the app learned to read them.) That is too few cases to call either check reliable: a later audit found missed threats and misread amounts such as "Rs 2 lakh". Those now have regression tests in [`tests/test_reported_bugs.py`](tests/test_reported_bugs.py) and [`tests/test_second_audit.py`](tests/test_second_audit.py), but unusual wording can still be missed.
+- **Gemini lifts dispute classification from 58% to 90%**, which is why it is used for that step. It got 30 of 33 cases right in the four supported types and 6 of 7 outside them. Before it was told what each category means, it got only 2 of those 7.
+- **34 extra cases** check that boundary: 20 out-of-scope or borderline ones ([`cases_scope.json`](evaluation/cases_scope.json)) and 14 about friends and family ([`cases_personal.json`](evaluation/cases_personal.json)). It got 32 of 34 right, against 22 before. Only the 14 were never used to adjust the wording (14 of 14, against 11).
 - **The location score is easy to reach:** all ten places are in the app's built-in list of states and large cities. The app asks for a place it doesn't recognise.
 - The built-in rules act as a **transparent, zero-cost baseline**. Their main gap is phrasing that doesn't use expected keywords (for example "flight refund", "gratuity" or "cheque bounced").
-- Gemini's 2 extra lawyer alerts (a landlord lock-out with threats, and a hacked UPI transfer) are cautious but defensible safety calls.
+- Gemini's 4 extra lawyer alerts (a landlord lock-out with threats, a hacked UPI transfer, an eviction within a week and a bounced cheque) are cautious but defensible. They also switch off letters for that case, so they have a cost.
 
-Full per-case results: [`evaluation/results.md`](evaluation/results.md) (built-in rules) and [`evaluation/results_gemini.md`](evaluation/results_gemini.md) (Gemini). The Gemini column is a single run on the live site on 24 December 2026, repeating a request when Gemini was busy. The same instructions scored 37/40 in a local run that day, so expect it to vary by a few cases. It was measured at commit `2a9675b`, before Gemini was asked for fewer fields, and has not been re-measured since. The test set is small and self-labelled, so these numbers indicate behaviour rather than prove accuracy at scale.
+Full per-case results: [`evaluation/results.md`](evaluation/results.md) (built-in rules) and [`evaluation/results_gemini.md`](evaluation/results_gemini.md) (Gemini). The Gemini column is a single run on the live site on 24 December 2026 (commit `1138e91`). Gemini's answers to borderline cases change between runs, so expect the score to move by a few cases. The test set is small and self-labelled, so these numbers indicate behaviour rather than prove accuracy at scale.
 
 ### Next improvements
 

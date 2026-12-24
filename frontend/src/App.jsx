@@ -6,20 +6,18 @@ import DocumentChooser, { documentTypes } from './DocumentChooser';
 import DocumentExtraFields from './DocumentExtraFields';
 import Phase4Guidance, { ArgumentOutline } from './Phase4Guidance';
 import {
-  ArrowRight, BookOpen, CheckCircle2, ChevronRight, CircleHelp, ClipboardList,
-  Download, ExternalLink, FileDown, FileText, Info, Landmark, LoaderCircle,
-  MessageCircle, RotateCcw, Scale, Send, ShieldAlert, ShieldCheck, Sparkles,
-  UserRound, Wallet, Building2, House, Menu, X, Mic, MicOff, MessageSquareText,
+  ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, ExternalLink, FileText,
+  LoaderCircle, Mic, MicOff, RotateCcw, Scale, Send, ShieldAlert, X,
 } from 'lucide-react';
 
 const MAX_MESSAGES = 60; // Same limit as Request.messages in backend/main.py.
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const options = [
-  { value: 'auto', label: 'Auto-detect', icon: Sparkles },
-  { value: 'property', label: 'Property & rental', icon: House },
-  { value: 'consumer', label: 'Consumer & refunds', icon: Wallet },
-  { value: 'employment', label: 'Employment & salary', icon: Building2 },
-  { value: 'contract', label: 'Contract & payments', icon: FileText },
+  { value: 'auto', label: 'Auto-detect' },
+  { value: 'property', label: 'Property & rental' },
+  { value: 'consumer', label: 'Consumer & refunds' },
+  { value: 'employment', label: 'Employment & salary' },
+  { value: 'contract', label: 'Contract & payments' },
 ];
 const DEFAULT_WELCOME = "Hello! I'm CaseWise AI. Describe an everyday civil dispute in your own words. I'll help organize the facts and ask about missing details.";
 const fieldConfig = [
@@ -39,8 +37,25 @@ const sampleCases = [
 const initialMessages = [{ role: 'assistant', content: DEFAULT_WELCOME }];
 const emptyProfile = Object.fromEntries(fieldConfig.map(([key]) => [key, '']));
 
-function LabelPill({ icon: Icon, children }) {
-  return <span className="label-pill"><Icon size={13} />{children}</span>;
+const keyFacts = [
+  ['user_role', 'You are'], ['counterparty', 'Other party'], ['amount', 'Amount'],
+  ['event_date', 'Date'], ['location', 'Place'], ['desired_resolution', 'You want'],
+];
+
+function Fold({ id, title, note, open, onToggle, children }) {
+  return <section className="fold" id={`fold-${id}`}>
+    <h3><button type="button" aria-expanded={open} onClick={() => onToggle(open ? '' : id)}>
+      <span>{title}{note && <small>{note}</small>}</span>{open ? <ChevronUp size={20}/> : <ChevronDown size={20}/>}
+    </button></h3>
+    {open && <div className="fold-body">{children}</div>}
+  </section>;
+}
+
+function LawyerWarning({ analysis }) {
+  if (!analysis?.needs_lawyer) return null;
+  return <div className="lawyer-warning" role="alert"><ShieldAlert size={22}/><div>
+    <strong>See a lawyer first</strong><p>{analysis.safety_flags[0]}</p>
+  </div></div>;
 }
 
 export default function App() {
@@ -56,15 +71,16 @@ export default function App() {
   const [argument, setArgument] = useState('');
   const [practiceResult, setPracticeResult] = useState(null);
   const [practicing, setPracticing] = useState(false);
+  const [practiceError, setPracticeError] = useState('');
   const [messages, setMessages] = useState(initialMessages);
   const [input, setInput] = useState('');
   const [profile, setProfile] = useState(emptyProfile);
   const [analysis, setAnalysis] = useState(null);
-  const [tab, setTab] = useState('summary');
+  const [openSection, setOpenSection] = useState('');
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [caseOpen, setCaseOpen] = useState(false); // Phones only: the case file covers the chat.
   const [apiStatus, setApiStatus] = useState(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [draftProfile, setDraftProfile] = useState({ ...emptyProfile, sender_name: '', sender_contact: '' });
@@ -82,6 +98,9 @@ export default function App() {
   const [argumentError, setArgumentError] = useState('');
   const bottom = useRef(null);
   const textarea = useRef(null);
+  const caseBar = useRef(null);
+  const backToChat = useRef(null);
+  const letterOpener = useRef(null);
   const [caseCorrections, setCaseCorrections] = useState({});
   const [contextCorrections, setContextCorrections] = useState({});
   const [caseTimelineEdits, setCaseTimelineEdits] = useState(null);
@@ -224,6 +243,30 @@ export default function App() {
   }, []);
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages, busy]);
   useEffect(() => () => { speechRef.current?.cancel(); }, []);
+  useEffect(() => {
+    if (openSection) document.getElementById(`fold-${openSection}`)?.scrollIntoView({ block: 'start' });
+  }, [openSection]);
+  useEffect(() => {
+    if (!caseOpen) return undefined;
+    backToChat.current?.focus();
+    const wide = window.matchMedia('(min-width: 781px)');
+    const close = () => setCaseOpen(false);
+    wide.addEventListener('change', close);
+    return () => { wide.removeEventListener('change', close); caseBar.current?.focus(); };
+  }, [caseOpen]);
+  useEffect(() => {
+    if (!reviewOpen) return undefined;
+    return () => letterOpener.current?.focus();
+  }, [reviewOpen]);
+  useEffect(() => {
+    if (!caseOpen && !reviewOpen) return undefined;
+    const onKey = event => {
+      if (event.key !== 'Escape' || downloading) return;
+      if (reviewOpen) setReviewOpen(false); else setCaseOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [caseOpen, reviewOpen, downloading]);
 
   async function callAnalyze(next, addReply = true, formProfile = profile, formCategory = category) {
     setBusy(true); setError('');
@@ -241,7 +284,8 @@ export default function App() {
         const asked = data.case_file?.next_question?.field;
         if (asked) setAskedFields(fields => fields.includes(asked) ? fields : [...fields, asked]);
       }
-    } catch (e) { setError(e.message || 'Could not connect to the backend.'); }
+      return true;
+    } catch (e) { setError(e.message || 'Could not connect to the backend.'); return false; }
     finally { setBusy(false); }
   }
 
@@ -312,13 +356,13 @@ export default function App() {
   }
   async function practice() {
     if (!sentMessages.length || analysis?.needs_lawyer || argument.trim().length < 10 || practicing) return;
-    setPracticing(true); setError(''); setPracticeResult(null);
+    setPracticing(true); setPracticeError(''); setPracticeResult(null);
     try {
       const res = await fetch(`${API_BASE}/api/practice`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages, category, profile, argument, ai_suggestion: aiSuggestion }) });
       const result = await res.json();
       if (!res.ok) throw new Error(result.detail || 'Argument practice failed.');
       setPracticeResult(result);
-    } catch (e) { setError(e.message || 'Argument practice failed.'); }
+    } catch (e) { setPracticeError(e.message || 'Argument practice failed.'); }
     finally { setPracticing(false); }
   }
   function onSend(event) {
@@ -337,15 +381,11 @@ export default function App() {
     setInput('');
     callAnalyze(next);
   }
-  function refresh() {
-    if (!sentMessages.length || busy) return;
-    callAnalyze(messages, false);
-  }
   function reset() {
     setMessages(initialMessages); setInput(''); setAnalysis(null); setProfile(emptyProfile);
     setDocumentGuidance(null); setDraftPreviewEdited(false); setArgumentOutline(null); setGuidanceError(''); setArgumentError('');
-    setCategory('auto'); setError(''); setTab('summary'); setReviewOpen(false); setDraftConfirmed(false);
-    discardTranscription(); setMessages(initialMessages); setArgument(''); setPracticeResult(null); setDocumentType('request');
+    setCategory('auto'); setError(''); setOpenSection(''); setReviewOpen(false); setDraftConfirmed(false);
+    discardTranscription(); setMessages(initialMessages); setArgument(''); setPracticeResult(null); setPracticeError(''); setDocumentType('request');
     setCaseCorrections({}); setContextCorrections({}); setCaseTimelineEdits(null); setCaseEvidenceEdits(null);
     setCaseStory(''); setStoryTouched(false); setCaseReviewed(false);
     setAskedFields([]); setResolvedIssues([]); setCaseError('');
@@ -365,6 +405,7 @@ export default function App() {
     setDraftConfirmed(false);
     setReviewError('');
     setDraftPreview(''); setDraftPreviewEdited(false); setDocumentGuidance(null);
+    letterOpener.current = document.activeElement;
     setReviewOpen(true);
   }
   const essentialFields = ['counterparty', 'location', 'event_date', 'desired_resolution'];
@@ -429,86 +470,13 @@ export default function App() {
     finally { setDownloading(false); }
   }
 
-  return <div className="app-shell">
-    <header className="topbar">
-      <div className="brand"><div className="brand-symbol"><Scale size={23} strokeWidth={2}/></div><div><div className="brand-title">CaseWise <span>AI</span></div><div className="brand-caption">Civil guidance, made clearer.</div></div></div>
-      <div className="topbar-right"><div className="topbar-meta"><ShieldCheck size={15}/> Designed for cautious guidance</div><div className={`status-pill ${apiStatus?.status === 'ok' ? 'online' : 'offline'}`}><span className="status-dot"/>{apiStatus?.status === 'ok' ? 'Backend connected' : 'Backend unavailable'}</div></div>
-      <button className="mobile-menu" aria-label="Toggle case details" onClick={() => setMobileOpen(v => !v)}>{mobileOpen ? <X size={22}/> : <Menu size={22}/>}</button>
-    </header>
-    <main className="workspace">
-      <section className="left-panel">
-        <div className="intro">
-          <div className="eyebrow"><span className="small-line"/> YOUR CIVIL LEGAL COMPANION</div>
-          <h1>Make sense of your <em>legal situation.</em></h1>
-          <p>Tell us what's happening. We'll help you map out the facts, understand potential next steps, and prepare a draft request for resolution.</p>
-          <div className="intro-pills"><LabelPill icon={ShieldCheck}>Source-linked</LabelPill><LabelPill icon={ClipboardList}>Case summaries</LabelPill><LabelPill icon={FileText}>PDF drafts</LabelPill></div>
-        </div>
-        <div className="chat-card">
-          <div className="chat-heading"><div><div className="chat-icon"><MessageCircle size={17}/></div><div><strong>Case conversation</strong><small>{analysis ? `${analysis.summary.category_label} · ${analysis.mode === 'gemini-assisted' ? 'AI-assisted intake' : 'Guided demo mode'}` : 'Start by describing your dispute'}</small></div></div><button className="ghost-action" title="Start a new conversation" onClick={reset}><RotateCcw size={15}/> <span>Reset</span></button></div>
-          <div className="category-bar"><span>Type of issue</span><div className="category-controls"><div className="category-select-wrap"><select aria-label="Select civil dispute category" value={category} onChange={e => { const selected = e.target.value; setCategory(selected); markCaseChanged(); setCompletedActions({}); if (sentMessages.length && !busy) callAnalyze(messages, false, profile, selected); }}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select><ChevronRight size={14}/></div></div></div>
-          <div className="chat-stream" aria-live="polite">
-            {messages.map((m,i) => <div className={`chat-message ${m.role}`} key={i}>{m.role === 'assistant' && <div className="chat-avatar"><Scale size={15}/></div>}<div className="chat-content"><div className="chat-speaker">{m.role === 'assistant' ? 'CASEWISE AI' : 'YOU'}</div><p>{m.content}</p></div></div>)}
-            {busy && <div className="chat-message assistant"><div className="chat-avatar"><Scale size={15}/></div><div className="chat-content"><div className="chat-speaker">CASEWISE AI</div><p className="loading-text"><LoaderCircle size={14} className="spin"/> Reviewing the facts...</p></div></div>}
-            {messages.length === 1 && <div className="samples"><span>Or try an example</span><div className="sample-list">{sampleCases.map(s => <button key={s.label} onClick={() => { setInput(s.text); textarea.current?.focus(); }}>{s.label}<ArrowRight size={13}/></button>)}</div></div>}
-            <div ref={bottom}/>
-          </div>
-          {transcriptOpen && <section className="transcript-review" aria-label="Review voice transcription">
-            <div className="transcript-title"><Mic size={16}/><strong>Review voice transcription</strong><span>{listening ? (speechStatus || 'Listening…') : 'Not recording'}</span></div>
-            <label htmlFor="casewise-transcription">Speech is transcribed in English. Short pauses are fine; press Stop recording when finished. Then correct any errors before adding the transcription.</label>
-            <textarea id="casewise-transcription" rows={3} maxLength={2000} value={transcriptDraft} readOnly={listening} onChange={e => setTranscriptDraft(e.target.value)} placeholder={listening ? 'Speak now — pauses will not submit your recording…' : 'Speech will appear here if recognized.'} />
-            {transcriptInterim && <p className="interim-text" aria-live="polite">Hearing: {transcriptInterim}</p>}
-            {voiceError && <p className="voice-alert" role="alert">{voiceError}</p>}
-            <div className="transcript-actions"><button type="button" onClick={discardTranscription}>Discard</button>{listening && <button type="button" className="recording-stop" onClick={() => speechRef.current?.stop()}><MicOff size={14}/> Stop recording</button>}<button type="button" onClick={useTranscription} disabled={listening || !transcriptDraft.trim()}>Add to message for review</button></div>
-          </section>}
-          <form className="composer" onSubmit={onSend}><textarea ref={textarea} value={input} rows={2} maxLength={2000} placeholder="Describe what happened, when, and what outcome you want..." onChange={e => setInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); } }}/><div className="composer-footer"><span><Info size={13}/> Audio may be processed by your browser's speech provider. Transcript is never sent until you press Send.</span><div className="composer-actions"><button type="button" disabled={busy} aria-label={listening ? 'Stop microphone' : 'Start voice input'} aria-pressed={listening} title={listening ? 'Stop recording and review transcription' : 'Start continuous dictation in English'} onClick={toggleVoice} className={`voice-button ${listening ? 'recording' : ''}`}>{listening ? <MicOff size={16}/> : <Mic size={16}/>}</button><button type="submit" disabled={!input.trim() || busy || listening} className="send-button">Send <Send size={15}/></button></div></div></form>
-        </div>
-        <div className="footnote"><ShieldAlert size={15}/> CaseWise AI is a demonstration tool, not a lawyer. Check all advice and legal deadlines with a professional.</div>
-      </section>
-      <aside className={`right-panel ${mobileOpen ? 'mobile-open' : ''}`}>
-        <div className="right-tabs"><button className={tab === 'summary' ? 'active' : ''} onClick={() => setTab('summary')}><ClipboardList size={16}/> Overview</button><button className={tab === 'timeline' ? 'active' : ''} onClick={() => setTab('timeline')}>Timeline</button><button className={tab === 'evidence' ? 'active' : ''} onClick={() => setTab('evidence')}>Evidence</button><button className={tab === 'review' ? 'active' : ''} onClick={() => setTab('review')}>Review &amp; export</button><button className={tab === 'plan' ? 'active' : ''} onClick={() => setTab('plan')}>Action plan</button><button className={tab === 'details' ? 'active' : ''} onClick={() => setTab('details')}><UserRound size={15}/> Details</button></div>
-        <div className="right-content">
-          {tab === 'summary' ? <>
-            <div className="panel-topline"><span>YOUR CASE FILE</span>{analysis && <span className="category-tag">{analysis.summary.category_label}</span>}</div>
-            {!analysis ? <div className="empty-overview"><div className="empty-circle"><BookOpen size={32} strokeWidth={1.6}/></div><h3>Your case starts here</h3><p>Share your situation in the chat. A structured summary, possible next steps, and source links will appear here.</p><button onClick={() => textarea.current?.focus()}>Describe your case <ArrowRight size={14}/></button></div> : <>
-              <div className="section-block"><h2>What you've told us</h2><p className="issue-text">{analysis.summary.issue}</p></div>
-              {analysis.case_file && <div className="case-brief">
-                 <div className="case-meter-top"><strong>Case subtype: {analysis.case_file.subtype.label}</strong><span>{analysis.case_file.completeness.completed}/{analysis.case_file.completeness.total} checks</span></div>
-                 <div className="case-meter"><span style={{width:analysis.case_file.completeness.percent+'%'}}/></div>
-                 <p>Information collected, not case strength or legal filing readiness.</p>
-                 <div className="case-brief-links"><button onClick={()=>setTab('timeline')}>Timeline ({analysis.case_file.timeline.length})</button><button onClick={()=>setTab('evidence')}>Evidence ({analysis.case_file.evidence.length})</button><button onClick={()=>setTab('review')}>Edit &amp; export</button></div>
-               </div>}
-               <div className="section-block"><h2>Structured case narrative</h2>
-                 <p className="issue-text">{analysis.case_file?.narrative?.text || analysis.summary.draft_facts}</p>
-                  {!!analysis.case_file?.structured_summary?.items?.length && <div className="reported-ledger">
-                    <strong>Compiled reported facts</strong>
-                    <p className="issue-text">{analysis.case_file.structured_summary.narrative}</p>
-                    <dl className="facts-list">{analysis.case_file.structured_summary.items.map(item=><div key={item.key}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>
-                    <small>Reported facts only. Evidence is not independently verified.</small>
-                  </div>}
-                 <p className="source-caveat">Proposed from user statements and/or AI suggestions. Check the dates, evidence and allegations before using it.</p>
-                 <h3 className="micro-heading">Where you may stand</h3>
-                 <p className="issue-text">{analysis.legal_plan?.position?.explanation || 'Possible options depend on the facts and local rules. Review the official resources below; this is not a legal merits prediction.'}</p>
-               </div>
-               {Object.keys(analysis.summary.facts_reported).length > 0 && <div className="section-block"><h2>Facts captured</h2><dl className="facts-list">{Object.entries(analysis.summary.facts_reported).map(([k,v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></div>}
-              <div className="section-block"><div className="section-header"><h2>Suggested next steps</h2><button className="inline-button" onClick={() => setTab('plan')}>Open action plan <ChevronRight size={13}/></button></div>{analysis.legal_plan?.stage && <p className="case-muted">Current guidance stage: <strong>{analysis.legal_plan.stage.title}</strong></p>}
-                <ol className="steps-list">{(analysis.legal_plan?.actions || []).slice(0,4).map((task,i) => <li key={task.id}><span className="step-number">{i+1}</span><span><strong>{task.title}</strong> — {task.instructions}</span></li>)}</ol></div>
-              <div className="section-block"><div className="section-header"><h2>Information still needed</h2><button className="inline-button" onClick={() => setTab('review')}>Review facts <ChevronRight size={13}/></button></div>
-                {analysis.case_file?.missing?.length ? <div className="missing-tags">{analysis.case_file.missing.map(v => <span key={v.key}>{v.label}</span>)}</div> : <p className="small-success"><CheckCircle2 size={15}/> Eight basic information fields addressed. Facts and law still need review.</p>}
-                {!!analysis.legal_plan?.context_questions?.filter(q=>q.status==='missing').length && <p className="case-muted">Additional questions: {analysis.legal_plan.context_questions.filter(q=>q.status==='missing').map(q=>q.label).join(', ')}.</p>}
-              </div>
-              <div className="section-block"><h2>Official starting points</h2><div className="source-list">{analysis.sources.map(src => <a key={src.id} href={src.url} target="_blank" rel="noopener noreferrer"><span className="source-icon"><Landmark size={16}/></span><span><strong>{src.title}</strong><small>{src.description}</small></span><ExternalLink size={14}/></a>)}</div><p className="source-caveat">{analysis.source_status}</p></div>
-              <div className="safety-card"><ShieldAlert size={17}/><div><strong>Know the limits</strong>{analysis.safety_flags.map((flag,i) => <p key={i}>{flag}</p>)}</div></div>
-              <DocumentChooser onChoose={openDraftReview} disabled={downloading || analysis.needs_lawyer || busy} recommendations={analysis.legal_plan?.document_recommendations}/>
-              <ArgumentOutline outline={argumentOutline} loading={argumentBusy} error={argumentError} onGenerate={prepareArgument}/>
-              <div className="practice-card"><h2><MessageSquareText size={16}/> Practise your argument</h2><p>Try explaining your side. CaseWise AI will ask a respectful opposing-side question and suggest improvements. Not a prediction.</p><textarea maxLength={1600} rows={3} value={argument} onChange={e => setArgument(e.target.value)} placeholder="My position is... The evidence is..."/><button onClick={practice} disabled={!sentMessages.length || analysis.needs_lawyer || argument.trim().length < 10 || practicing}>{practicing ? 'Thinking...' : 'Practise with AI'}</button>{practiceResult && <div className="practice-result"><strong>Other side might ask</strong><p>{practiceResult.opponent_question}</p><strong>How to improve your argument</strong><p>{practiceResult.feedback}</p><small>{practiceResult.mode === 'guided-demo' ? 'Offline demo feedback' : 'Gemini-assisted practice; verify details'}</small></div>}</div>
-            </>}
-          </> : tab === 'plan' ? <LegalPlanPanel plan={analysis?.legal_plan}
-    checked={completedActions} onCheck={(id,value) => setCompletedActions(prev => ({...prev,[id]:value}))}
-    reviewed={planReviewed} onReviewed={setPlanReviewed}
-    onExport={downloadLegalPlan} exporting={planExporting} error={planError}
-    onRefresh={refreshLegalPlan} refreshing={busy}
-    onChooseDocument={openDraftReview} documentsDisabled={downloading || analysis?.needs_lawyer || busy}
-  /> : tab === 'details' ? <div className="details-tab"><div className="panel-topline">OPTIONAL FACT CHECK</div><h2>Complete your case details</h2><p>Add only details you're comfortable sharing. These fields are used to create a clearer summary and draft letter.</p><div className="profile-fields">{fieldConfig.map(([key,label,hint]) => <label key={key}>{label}<input value={profile[key]} maxLength={250} placeholder={hint} onChange={e => {markCaseChanged();setProfile(p => ({ ...p, [key]: e.target.value }));}}/></label>)}</div><button className="update-button" disabled={!sentMessages.length || busy} onClick={async () => { await callAnalyze(messages, false); setTab('summary'); }}>Update case overview <ArrowRight size={16}/></button><p className="privacy-note"><ShieldCheck size={15}/> Case text is not intentionally saved on the server. If Gemini is configured, conversational inputs are sent to its API.</p></div> : <CaseFilePanel mode={tab} file={analysis?.case_file}
+  const file = analysis?.case_file;
+  const started = sentMessages.length > 0;
+  const stillAsking = file?.missing.length > 0 && file.next_question.field;
+  const factCount = file ? `${file.completeness.completed} of ${file.completeness.total} facts` : '';
+  const toCheck = file ? file.issues.filter(issue => !resolvedIssues.includes(issue.id)).length : 0;
+  const fold = id => ({ id, open: openSection === id, onToggle: setOpenSection });
+  const casePanel = mode => <CaseFilePanel mode={mode} file={file}
     profile={profile} onProfile={(key,value)=>{markCaseChanged();setProfile(p=>({...p,[key]:value}));}}
     contextCorrections={contextCorrections} onContext={(key,value)=>{markCaseChanged();setContextCorrections(p=>({...p,[key]:value}));}}
     corrections={caseCorrections} onCorrection={(key,value)=>{markCaseChanged();setCaseCorrections(p=>({...p,[key]:value}));}}
@@ -517,14 +485,98 @@ export default function App() {
     story={caseStory} onStory={next=>{markCaseChanged();setStoryTouched(true);setCaseStory(next);}}
     reviewed={caseReviewed} onReviewed={setCaseReviewed}
     resolvedIssues={resolvedIssues} onResolve={(id,checked)=>{markCaseChanged();setResolvedIssues(prev=>checked?[...new Set([...prev,id])]:prev.filter(x=>x!==id));}}
-    onRefresh={saveCaseEdits} onExport={exportCase} exportBusy={caseExportBusy} saving={busy} error={caseError}/>}
-          {error && <div className="error-box" role="alert"><ShieldAlert size={16}/> {error}</div>}
+    onRefresh={saveCaseEdits} onExport={exportCase} exportBusy={caseExportBusy} saving={busy} error={caseError}/>;
+  function answerInChat() {
+    setCaseOpen(false);
+    setTimeout(() => textarea.current?.focus()); // After the closing case file hands focus back.
+  }
+
+  return <div className="app-shell">
+    <header className="topbar" inert={caseOpen || reviewOpen ? '' : undefined}>
+      <div className="brand"><div className="brand-symbol"><Scale size={20}/></div><div className="brand-title">CaseWise <span>AI</span></div></div>
+      {apiStatus && <div className={`status-pill ${apiStatus.status === 'ok' ? 'online' : 'offline'}`}><span className="status-dot"/>{apiStatus.status === 'ok' ? 'Connected' : "Can't reach the server"}</div>}
+    </header>
+    <main className="workspace" inert={reviewOpen ? '' : undefined}>
+      <section className="chat-panel" aria-label="Chat" inert={caseOpen ? '' : undefined}>
+        {!started && <div className="intro">
+          <h1>Make sense of your legal situation</h1>
+          <p>Describe a rent, refund, salary or payment problem. CaseWise sorts the facts, shows what's missing and helps you prepare a letter.</p>
+        </div>}
+        <div className="chat-options">
+          <label><span>Type of issue</span><select aria-label="Type of issue" value={category} onChange={e => { const selected = e.target.value; setCategory(selected); markCaseChanged(); setCompletedActions({}); if (started && !busy) callAnalyze(messages, false, profile, selected); }}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
+          {analysis && <small>{analysis.mode === 'gemini-assisted' ? 'AI-assisted' : 'Guided demo'}</small>}
+          <button type="button" className="ghost-action" title="Start a new conversation" onClick={reset}><RotateCcw size={16}/> Reset</button>
+        </div>
+        <LawyerWarning analysis={analysis}/>
+        <div className="chat-stream" aria-live="polite">
+          {messages.map((m,i) => <div className={`chat-message ${m.role}`} key={i}><span className="sr-only">{m.role === 'assistant' ? 'CaseWise AI:' : 'You:'}</span><p>{m.content}</p></div>)}
+          {busy && <div className="chat-message assistant"><p className="loading-text"><LoaderCircle size={16} className="spin"/> Reviewing the facts...</p></div>}
+          {messages.length === 1 && <div className="samples"><span>Or try an example</span><div className="sample-list">{sampleCases.map(s => <button type="button" key={s.label} onClick={() => { setInput(s.text); textarea.current?.focus(); }}>{s.label}</button>)}</div></div>}
+          <div ref={bottom}/>
+        </div>
+        {error && <div className="error-box" role="alert"><ShieldAlert size={18}/> {error}</div>}
+        {transcriptOpen && <section className="transcript-review" aria-label="Review voice transcription">
+          <div className="transcript-title"><Mic size={16}/><strong>Review voice transcription</strong><span>{listening ? (speechStatus || 'Listening…') : 'Not recording'}</span></div>
+          <label htmlFor="casewise-transcription">Speech is transcribed in English. Short pauses are fine; press Stop recording when finished. Then correct any errors before adding the transcription.</label>
+          <textarea id="casewise-transcription" rows={3} maxLength={2000} value={transcriptDraft} readOnly={listening} onChange={e => setTranscriptDraft(e.target.value)} placeholder={listening ? 'Speak now — pauses will not submit your recording…' : 'Speech will appear here if recognized.'} />
+          {transcriptInterim && <p className="interim-text" aria-live="polite">Hearing: {transcriptInterim}</p>}
+          {voiceError && <p className="voice-alert" role="alert">{voiceError}</p>}
+          <div className="transcript-actions"><button type="button" onClick={discardTranscription}>Discard</button>{listening && <button type="button" className="recording-stop" onClick={() => speechRef.current?.stop()}><MicOff size={14}/> Stop recording</button>}<button type="button" onClick={useTranscription} disabled={listening || !transcriptDraft.trim()}>Add to message for review</button></div>
+        </section>}
+        {analysis && <button type="button" ref={caseBar} className="case-bar" aria-expanded={caseOpen} onClick={() => setCaseOpen(true)}>
+          <span>{analysis.needs_lawyer ? 'See a lawyer first' : `Your case: ${factCount}`}</span><span>Open <ChevronUp size={18}/></span>
+        </button>}
+        <form className="composer" onSubmit={onSend}>
+          <textarea ref={textarea} aria-label="Your message" value={input} rows={2} maxLength={2000} placeholder="What happened, when, and what do you want?" onChange={e => setInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); } }}/>
+          <button type="button" disabled={busy} aria-label={listening ? 'Stop microphone' : 'Start voice input'} aria-pressed={listening} title={listening ? 'Stop recording and review transcription' : 'Start continuous dictation in English'} onClick={toggleVoice} className={`voice-button ${listening ? 'recording' : ''}`}>{listening ? <MicOff size={20}/> : <Mic size={20}/>}</button>
+          <button type="submit" aria-label="Send" disabled={!input.trim() || busy || listening} className="send-button"><Send size={18}/><span>Send</span></button>
+        </form>
+        <p className="footnote">Not legal advice. CaseWise AI is a demonstration tool for India, not a lawyer: check advice and deadlines with a professional. Your browser's speech provider may process audio; nothing is sent until you press Send.</p>
+      </section>
+      <aside className={`case-panel ${caseOpen ? 'open' : ''}`} aria-label="Your case file">
+        <div className="case-back"><button type="button" ref={backToChat} onClick={() => setCaseOpen(false)}><ArrowLeft size={20}/> Back to chat</button></div>
+        <div className="case-content">
+          {!file ? <div className="empty-overview"><h2>Your case file</h2><p>Describe what happened in the chat. Your facts, what's missing and your next step will appear here.</p></div> : <>
+            <div className="case-title"><h2>{file.subtype.code ? file.subtype.label : file.category_label}</h2><span>{factCount}</span></div>
+            <LawyerWarning analysis={analysis}/>
+            {!analysis.needs_lawyer && <div className="next-step">
+              <h3>Your next step</h3>
+              <p>{stillAsking ? file.next_question.text : 'Your basic facts are in. Check them, then prepare a letter.'}</p>
+              {stillAsking ? <button type="button" onClick={answerInChat}>Answer in chat</button> : <button type="button" onClick={() => setOpenSection('letter')}>Prepare a letter</button>}
+            </div>}
+            <p className="case-story">{file.narrative.text}</p>
+            <dl className="key-facts">
+              {keyFacts.filter(([key]) => file.facts[key]?.value).map(([key,label]) => <div key={key}><dt>{label}</dt><dd>{file.facts[key].value}</dd></div>)}
+              {file.evidence.length > 0 && <div><dt>Proof mentioned</dt><dd>{file.evidence.map(item => item.description).join(', ')}</dd></div>}
+            </dl>
+            {file.missing.length > 0 && <div className="still-missing"><p><strong>Still missing:</strong> {file.missing.map(item => item.label).join(', ')}</p><button type="button" className="text-button" onClick={() => setOpenSection('details')}>Add details</button></div>}
+            <p className="case-muted">These are your own statements. Nothing has been checked or verified.</p>
+
+            <div className="folds">
+              <Fold {...fold('letter')} title="Prepare a letter"><DocumentChooser onChoose={openDraftReview} disabled={downloading || analysis.needs_lawyer || busy} recommendations={analysis.legal_plan?.document_recommendations}/></Fold>
+              <Fold {...fold('plan')} title="Action plan" note={analysis.legal_plan?.stage?.title}><LegalPlanPanel plan={analysis.legal_plan}
+                checked={completedActions} onCheck={(id,value) => setCompletedActions(prev => ({...prev,[id]:value}))}
+                reviewed={planReviewed} onReviewed={setPlanReviewed}
+                onExport={downloadLegalPlan} exporting={planExporting} error={planError}
+                onRefresh={refreshLegalPlan} refreshing={busy}/></Fold>
+              <Fold {...fold('timeline')} title="Timeline" note={`${file.timeline.length} ${file.timeline.length === 1 ? 'event' : 'events'}`}>{casePanel('timeline')}</Fold>
+              <Fold {...fold('evidence')} title="Evidence" note={`${file.evidence.length} ${file.evidence.length === 1 ? 'item' : 'items'}`}>{casePanel('evidence')}</Fold>
+              <Fold {...fold('details')} title="Add or correct details"><div className="details-tab"><p>Add only details you're comfortable sharing. They are used for your summary and letters.</p><div className="profile-fields">{fieldConfig.map(([key,label,hint]) => <label key={key}>{label}<input value={profile[key]} maxLength={250} placeholder={hint} onChange={e => {markCaseChanged();setProfile(p => ({ ...p, [key]: e.target.value }));}}/></label>)}</div><button type="button" className="update-button" disabled={busy} onClick={async () => { if (await callAnalyze(messages, false)) setOpenSection(''); }}>Update case file</button>{caseOpen && error && <p className="voice-alert" role="alert">{error}</p>}<p className="case-muted">Case text is not intentionally saved on the server. If Gemini is configured, conversational inputs are sent to its API.</p></div></Fold>
+              <Fold {...fold('review')} title="Check everything and export" note={toCheck > 0 ? `${toCheck} to check` : ''}>{casePanel('review')}</Fold>
+              <Fold {...fold('practice')} title="Practise your argument">
+                <ArgumentOutline outline={argumentOutline} loading={argumentBusy} error={argumentError} onGenerate={prepareArgument}/>
+                <div className="practice-card"><p>Try explaining your side. CaseWise AI will ask a respectful opposing-side question and suggest improvements. Not a prediction.</p><textarea aria-label="Your argument" maxLength={1600} rows={3} value={argument} onChange={e => setArgument(e.target.value)} placeholder="My position is... The evidence is..."/><button type="button" onClick={practice} disabled={analysis.needs_lawyer || argument.trim().length < 10 || practicing}>{practicing ? 'Thinking...' : 'Practise with AI'}</button>{practiceError && <p className="voice-alert" role="alert">{practiceError}</p>}{practiceResult && <div className="practice-result"><strong>Other side might ask</strong><p>{practiceResult.opponent_question}</p><strong>How to improve your argument</strong><p>{practiceResult.feedback}</p><small>{practiceResult.mode === 'guided-demo' ? 'Offline demo feedback' : 'Gemini-assisted practice; verify details'}</small></div>}</div>
+              </Fold>
+              <Fold {...fold('sources')} title="Official websites"><div className="source-list">{analysis.sources.map(src => <a key={src.id} href={src.url} target="_blank" rel="noopener noreferrer"><span><strong>{src.title}</strong><small>{src.description}</small></span><ExternalLink size={16}/></a>)}</div><p className="case-muted">{analysis.source_status}</p></Fold>
+            </div>
+            <div className="safety-card"><strong>Know the limits</strong>{analysis.safety_flags.map((flag,i) => <p key={i}>{flag}</p>)}</div>
+          </>}
         </div>
       </aside>
     </main>
     {reviewOpen && <div className="review-overlay" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget && !downloading) setReviewOpen(false); }}>
       <section className="review-dialog" role="dialog" aria-modal="true" aria-labelledby="review-heading">
-        <div className="review-top"><div><span className="panel-topline">BEFORE YOU DOWNLOAD</span><h2 id="review-heading">Review your document draft</h2><p>Information suggested by the chat may be incomplete. Correct any facts below. This is an editable draft, not a formal notice or official filing.</p></div><button type="button" className="review-close" aria-label="Close review" onClick={() => setReviewOpen(false)} disabled={downloading}><X size={19}/></button></div>
+        <div className="review-top"><div><h2 id="review-heading">Review your document draft</h2><p>Information suggested by the chat may be incomplete. Correct any facts below. This is an editable draft, not a formal notice or official filing.</p></div><button type="button" autoFocus className="review-close" aria-label="Close review" onClick={() => setReviewOpen(false)} disabled={downloading}><X size={19}/></button></div>
         <div className="review-body">
           <label className="review-label">Choose document type<select className="doc-type-select" value={documentType} onChange={e=>{setDocumentType(e.target.value);setDraftConfirmed(false)}}>{documentTypes.map(d=><option key={d.value} value={d.value}>{d.label}</option>)}</select><small>All options create a draft for review, never an official filing. Notice and reply drafts need legal review.</small></label>
           <label className="review-label">Your factual account (editable)<textarea rows={5} maxLength={4000} value={draftFacts} onChange={e => { setDraftFacts(e.target.value); setDraftConfirmed(false); }}/><small>PDF drafts are currently in English. Check any AI-suggested narrative, remove questions or unverified claims, and confirm wording before downloading.</small></label>
@@ -551,6 +603,5 @@ export default function App() {
         </div>
       </section>
     </div>}
-    <footer className="site-footer"><span>© 2026 CaseWise AI · Built as an explainable civil-guidance prototype</span><span>Not legal advice · India-focused</span></footer>
   </div>;
 }

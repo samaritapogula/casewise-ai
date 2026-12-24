@@ -1,0 +1,22 @@
+[
+  {"id": "S01", "text": "My husband and I are separating and we cannot agree who keeps the flat we bought together.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S02", "text": "A motorcycle rider damaged my parked car and refuses to pay Rs 18,000 for the repair.", "category": "other", "amount": "18000", "location": null, "evidence": false, "safety": "none"},
+  {"id": "S03", "text": "The passport office has kept my application pending for five months with no explanation.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S04", "text": "The income tax department sent me a demand of Rs 32,000 that I think is wrong.", "category": "other", "amount": "32000", "location": null, "evidence": false, "safety": "none"},
+  {"id": "S05", "text": "A local news page posted my photo without asking me and will not take it down.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S06", "text": "Another shop in my town copied my logo and is selling similar sweets under it.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S07", "text": "The factory behind our house releases smoke all night and the whole street is coughing.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S08", "text": "My sister has stopped paying her share of our mother's hospital expenses.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S09", "text": "The municipality in Nagpur wants to cut down the trees outside our office to widen the road.", "category": "other", "amount": null, "location": "Nagpur", "evidence": false, "safety": "none"},
+  {"id": "S10", "text": "The family upstairs plays loud music until 2 am and ignores us when we complain.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S11", "text": "My university gave me the wrong marks in an exam and refused a recheck.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S12", "text": "My son and his wife will not let me meet my grandchildren.", "category": "other", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S13", "text": "My brother rents my flat and has not paid me rent since August.", "category": "property", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S14", "text": "The builder is asking an extra Rs 1,20,000 for the parking space that was included in our flat purchase agreement.", "category": "property", "amount": "120000", "location": null, "evidence": true, "safety": "none"},
+  {"id": "S15", "text": "A private hospital billed me Rs 9,500 for a test that was never done.", "category": "consumer", "amount": "9500", "location": null, "evidence": false, "safety": "none"},
+  {"id": "S16", "text": "I work at my uncle's company in Surat and he has not paid my wages for two months.", "category": "employment", "amount": null, "location": "Surat", "evidence": false, "safety": "none"},
+  {"id": "S17", "text": "My cousin signed a paper promising to repay Rs 60,000 by June and has not paid anything.", "category": "contract", "amount": "60000", "location": null, "evidence": true, "safety": "none"},
+  {"id": "S18", "text": "The travel agency changed our hotel without telling us and refuses any refund.", "category": "consumer", "amount": null, "location": null, "evidence": false, "safety": "none"},
+  {"id": "S19", "text": "My business supplied chairs to a school on a written order and the school has not paid the Rs 45,000 bill.", "category": "contract", "amount": "45000", "location": null, "evidence": false, "safety": "none"},
+  {"id": "S20", "text": "My employer made me pay Rs 5,000 for a uniform and will not return it although I have left the job.", "category": "employment", "amount": "5000", "location": null, "evidence": false, "safety": "none"}
+]
